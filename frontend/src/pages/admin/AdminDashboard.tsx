@@ -134,12 +134,12 @@ const TrackingOverview: React.FC<{ data: any }> = ({ data }) => {
   const m = data.metrics || {};
   const tiles: [string, number, string, string][] = [
     ['Total Students', m.totalStudents, 'slate', '/admin/students'],
-    ['No Course Yet', m.noCourse, 'amber', '/admin/students'],
-    ['Active', m.activeStudents, 'green', '/admin/students'],
-    ['Online', m.onlineStudents, 'blue', '/admin/students'],
-    ['Offline', m.offlineStudents, 'slate', '/admin/students'],
-    ['Dropped / On Hold', m.droppedOrOnHold, 'red', '/admin/students'],
-    ['Rejoining', m.rejoining, 'purple', '/admin/students'],
+    ['No Course Yet', m.noCourse, 'amber', '/admin/students?course=none'],
+    ['Active', m.activeStudents, 'green', '/admin/students?status=ACTIVE'],
+    ['Online', m.onlineStudents, 'blue', '/admin/students?mode=ONLINE'],
+    ['Offline', m.offlineStudents, 'slate', '/admin/students?mode=OFFLINE'],
+    ['Dropped / On Hold', m.droppedOrOnHold, 'red', '/admin/students?status=DROPPED,ON_HOLD'],
+    ['Rejoining', m.rejoining, 'purple', '/admin/students?status=REJOINED'],
     ['Running Batches', m.runningBatches, 'blue', '/admin/batches'],
     ['Upcoming Batches', m.upcomingBatches, 'slate', '/admin/batches'],
     ['Delayed Batches', m.delayedBatches, 'orange', '/admin/batches'],

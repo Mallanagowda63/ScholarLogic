@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { api } from '../../services/api';
 import { Search, UserPlus, Eye, Pencil, CalendarPlus, ArrowRightLeft, RotateCcw, History, Trash2, Wifi, X } from 'lucide-react';
 import {
@@ -22,7 +22,7 @@ import {
 } from './tracking/shared';
 
 const ALLOCATION_OPTIONS = ['ALLOCATED', 'WAITING', 'REALLOCATION_REQUIRED', 'PAUSED', 'COMPLETED', 'NOT_ENROLLED'];
-const STATUS_OPTIONS = ['ACTIVE', 'ON_HOLD', 'DROPPED', 'REJOINED'];
+const STATUS_OPTIONS = ['ACTIVE', 'ON_HOLD', 'DROPPED', 'REJOINED', 'DROPPED,ON_HOLD'];
 // Tab value for students with no course / no current subject yet
 const NONE = '__NONE__';
 const SHEET = 'sheet:';
@@ -67,7 +67,18 @@ export const AdminStudents: React.FC = () => {
   const [trainerNames, setTrainerNames] = useState<string[]>([]);
   const [batchCodes, setBatchCodes] = useState<string[]>([]);
   const [q, setQ] = useState('');
-  const [f, setF] = useState({ course: '', subject: '', batch: '', trainer: '', mode: '', status: '', month: '', allocation: '' });
+  // Dashboard tiles open this page already filtered, e.g. /admin/students?status=DROPPED,ON_HOLD or ?course=none
+  const [params] = useSearchParams();
+  const [f, setF] = useState(() => ({
+    course: params.get('course') === 'none' ? NONE : params.get('course') || '',
+    subject: '',
+    batch: '',
+    trainer: '',
+    mode: params.get('mode') || '',
+    status: params.get('status') || '',
+    month: '',
+    allocation: '',
+  }));
 
   const load = () => {
     setLoading(true);
@@ -115,7 +126,7 @@ export const AdminStudents: React.FC = () => {
       if (f.batch && batchOf(s) !== f.batch) return false;
       if (f.trainer && (s.currentBatch?.trainer?.fullName || NONE) !== f.trainer) return false;
       if (f.mode && (f.mode === 'CONVERTED' ? !s.convertedToOnline : s.mode !== f.mode)) return false;
-      if (f.status && s.trainingStatus !== f.status) return false;
+      if (f.status && !f.status.split(',').includes(s.trainingStatus)) return false;
       if (f.allocation && s.allocationStatus !== f.allocation) return false;
       if (f.month && !(s.joiningDate || '').startsWith(f.month)) return false;
       return true;
@@ -197,7 +208,7 @@ export const AdminStudents: React.FC = () => {
           {select('batch', 'All batches', options.batch, (o) => `${o === NONE ? 'No batch yet' : o.startsWith(SHEET) ? `${o.slice(SHEET.length)} • class sheet` : o} (${batchCount(o)})`)}
           {select('trainer', 'All trainers', options.trainer, (o) => `${o === NONE ? 'No trainer yet' : o} (${trainerCount(o)})`)}
           {select('mode', 'Any mode', ['ONLINE', 'OFFLINE', 'HYBRID', 'CONVERTED'], (o) => { const n = o === 'CONVERTED' ? students.filter((x) => x.convertedToOnline).length : students.filter((x) => x.mode === o).length; return `${o === 'CONVERTED' ? 'Converted to online' : fmtMode(o)} (${n})`; })}
-          {select('status', 'Any status', STATUS_OPTIONS, (o) => o.replace('_', ' '))}
+          {select('status', 'Any status', STATUS_OPTIONS, (o) => (o === 'DROPPED,ON_HOLD' ? 'Dropped or on hold' : o.replace('_', ' ')))}
           <input type="month" className={`${inputClass} !py-1.5 text-xs`} value={f.month} onChange={setFilter('month')} aria-label="Joining month" title="Joining month" />
           {select('allocation', 'Allocation', ALLOCATION_OPTIONS, (o) => o.replace(/_/g, ' '))}
         </div>
