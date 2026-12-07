@@ -88,11 +88,18 @@ export const resolvePins = async (pins: string[], deviceSerial?: string) => {
 
 const isRealDate = (d: Date) => !Number.isNaN(d.getTime());
 
+// A misread record (the machine's log read out of step) gives IDs like ",SCLR416" and dates decades away.
+// Such a punch is dropped: once stored, a far-future date would also hide every real punch after it.
+const SANE_PIN = /^[A-Za-z0-9._-]{1,24}$/;
+const EARLIEST_PUNCH = Date.UTC(2015, 0, 1);
+export const isPlausiblePunch = (pin: string, at: Date) =>
+  SANE_PIN.test(pin) && at.getTime() >= EARLIEST_PUNCH && at.getTime() <= Date.now() + 86400000;
+
 export const ingestAttlog = async (deviceSerial: string, body: string) => {
   const lineCount = body.split(/\r?\n/).filter((l) => l.trim()).length;
   const punches = parseAttlog(body)
     .map((p) => ({ ...p, punchTime: fromLocal(p.localDate, p.localTime) }))
-    .filter((p) => isRealDate(p.punchTime));
+    .filter((p) => isRealDate(p.punchTime) && isPlausiblePunch(p.userPin, p.punchTime));
   const malformed = lineCount - punches.length;
   const counts = { received: punches.length, inserted: 0, duplicates: 0, unknown: 0, conflicts: 0, outOfWindow: 0, malformed };
   if (malformed) {

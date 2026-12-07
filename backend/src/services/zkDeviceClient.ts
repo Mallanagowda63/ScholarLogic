@@ -298,7 +298,11 @@ export async function readDevice(opts: { host: string; port?: number; commKey?: 
     }
 
     const logData = await conn.readTable(CMD.ATTLOG_RRQ);
-    const rSize = recordCount ? logData.length / recordCount : 40;
+    // A record is 40, 16 or 8 bytes. Choose the size that fits the data exactly: the machine's count can be
+    // one off if someone punches during the read, and a wrong size reads every later record out of step
+    const fits = [40, 16, 8].filter((s) => logData.length % s === 0);
+    const guess = recordCount ? logData.length / recordCount : 40;
+    const rSize = fits.sort((a, b) => Math.abs(a - guess) - Math.abs(b - guess))[0] ?? 40;
     const byUid = new Map(users.map((u) => [u.uid, u.userId]));
     const punches: DevicePunch[] = [];
     for (let o = 0; o + rSize <= logData.length; o += rSize) {

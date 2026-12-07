@@ -135,7 +135,8 @@ async function createStudentsForNewCodes(users: DeviceSnapshot['users']) {
 
 /** First date (YYYY-MM-DD) worth sending: 2 days before the newest punch already stored; '' = send everything */
 export async function punchCutoff(serial: string) {
-  const newest: any = await BiometricPunch.findOne({ deviceSerial: serial }).sort({ punchTime: -1 }).select('localDate').lean();
+  // Ignores punches dated in the future (a misread date there would stop every later punch from coming in)
+  const newest: any = await BiometricPunch.findOne({ deviceSerial: serial, punchTime: { $lte: new Date(Date.now() + 86400000) } }).sort({ punchTime: -1 }).select('localDate').lean();
   return newest?.localDate ? new Date(Date.parse(`${newest.localDate}T00:00:00Z`) - 2 * 86400000).toISOString().slice(0, 10) : '';
 }
 
