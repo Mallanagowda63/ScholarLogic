@@ -45,6 +45,7 @@ export interface HelperSearchResult {
 export const STATUS_TEXT: Record<string, { text: string; cls: string }> = {
   ACTIVE: { text: 'Active', cls: 'bg-emerald-100 text-emerald-800 dark:bg-emerald-900/40 dark:text-emerald-300' },
   REJOINED: { text: 'Rejoined', cls: 'bg-violet-100 text-violet-800 dark:bg-violet-900/40 dark:text-violet-300' },
+  ASSIGNED_NOT_ATTENDING: { text: 'Assigned, not attending', cls: 'bg-orange-100 text-orange-800 dark:bg-orange-900/40 dark:text-orange-300' },
   ON_HOLD: { text: 'On hold', cls: 'bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-300' },
   DROPPED: { text: 'Dropped', cls: 'bg-red-100 text-red-800 dark:bg-red-900/40 dark:text-red-300' },
 };

@@ -351,6 +351,7 @@ export type QuestionId =
   | 'NO_ID_CARD'
   | 'NO_BATCH'
   | 'ON_HOLD'
+  | 'ASSIGNED_NOT_ATTENDING'
   | 'DROPPED'
   | 'REJOINED'
   | 'ACTIVE'
@@ -383,6 +384,7 @@ const QUESTION_RULES: { id: QuestionId; re: RegExp }[] = [
   { id: 'LOGIN_OFF', re: new RegExp(`${LOGIN}.{0,20}(off|blocked|disabled|switched\\s+off)|access.{0,10}(off|removed|blocked)`, 'i') },
   { id: 'NOT_LOGGED_IN', re: new RegExp(`${NOT}.{0,20}${LOGIN}|${LOGIN}.{0,10}${NOT}`, 'i') },
   { id: 'LOGGED_IN', re: new RegExp(`${LOGIN}`, 'i') },
+  { id: 'ASSIGNED_NOT_ATTENDING', re: /assigned.{0,20}not\s+(attend|com)|not\s+attending|never\s+(attend|came)|stopped\s+coming/i },
   { id: 'ABSENT_TODAY', re: /absent|not\s+(came|come|present)|didn'?t\s+come|missing\s+today|no\s+punch/i },
   { id: 'PRESENT_TODAY', re: /present|came\s+today|punched|attended\s+today/i },
   { id: 'NO_COURSE', re: /(no|without|not\s+have|don'?t\s+have|missing)\s+(a\s+)?course|course\s+(not\s+)?(missing|empty|not\s+(given|assigned|set))/i },

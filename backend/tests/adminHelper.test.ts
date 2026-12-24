@@ -209,6 +209,16 @@ describe('Admin Helper: API', () => {
     expect((await Student.findById(made.saksham._id))!.enrollment!.status).toBe('ON_HOLD');
   });
 
+  it('"Assigned, not attending" keeps the student and shows in the answers', async () => {
+    const res = await post(`/students/${made.varunK._id}/status`, { status: 'ASSIGNED_NOT_ATTENDING', reason: 'Not coming since 2 weeks' });
+    expect(res.status).toBe(200);
+    expect((await Student.findById(made.varunK._id))!.enrollment!.status).toBe('ASSIGNED_NOT_ATTENDING');
+    const ans = await get(`/answer?q=${encodeURIComponent('who is assigned but not attending')}`);
+    expect(ans.body.data.answer.id).toBe('ASSIGNED_NOT_ATTENDING');
+    expect(ans.body.data.students.map((s: any) => s.code)).toContain('SCLR045');
+    expect(ans.body.data.students[0].status).toBe('ASSIGNED_NOT_ATTENDING');
+  });
+
   it('there is no delete in the Helper', async () => {
     expect((await request(app).delete(`/api/admin/helper/students/${made.varunK._id}`).set('Authorization', `Bearer ${admin}`)).status).toBe(404);
     expect(await Student.exists({ _id: made.varunK._id })).toBeTruthy();

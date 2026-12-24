@@ -376,6 +376,7 @@ export const AdminHelperStudent: React.FC = () => {
           type: 'select',
           options: [
             { value: 'ACTIVE', label: 'Active' },
+            { value: 'ASSIGNED_NOT_ATTENDING', label: 'Assigned, not attending' },
             { value: 'ON_HOLD', label: 'On hold' },
             { value: 'DROPPED', label: 'Dropped' },
             { value: 'REJOINED', label: 'Rejoined (coming back)' },
@@ -1059,7 +1060,7 @@ const FindTab: React.FC<{ q: string; setQ: (q: string) => void }> = ({ q, setQ }
         <div className={`${CARD} p-5`}>
           <p className="mb-3 text-xs font-bold uppercase tracking-wider text-slate-400">Ask a question</p>
           <div className="mb-5 flex flex-wrap gap-2">
-            {['how many did login yet', 'who has not logged in', 'how many absent today', 'who has no course', 'running batches', 'list trainers', 'how many placed', 'full details of the LMS'].map((x) => (
+            {['how many did login yet', 'who has not logged in', 'how many absent today', 'assigned but not attending', 'who has no course', 'running batches', 'list trainers', 'how many placed', 'full details of the LMS'].map((x) => (
               <button key={x} type="button" onClick={() => setQ(x)} className="rounded-full border border-brand-200 bg-brand-50 px-3 py-1.5 text-sm font-medium text-brand-700 hover:bg-brand-100 dark:border-brand-900 dark:bg-brand-950/40 dark:text-brand-300">
                 {x}
               </button>

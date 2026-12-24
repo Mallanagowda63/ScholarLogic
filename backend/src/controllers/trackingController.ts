@@ -459,7 +459,7 @@ export const changeTrainingStatus = async (req: AuthRequest, res: Response) => {
   const student = await Student.findById(oid(req.params.id, 'student'));
   if (!student) throw new AppError('Student not found', 404, 'NOT_FOUND');
   const { status, reason = '', remarks = '' } = req.body;
-  if (!['ACTIVE', 'ON_HOLD', 'DROPPED', 'REJOINED'].includes(status)) throw new AppError('Invalid status', 400, 'INVALID_STATUS');
+  if (!['ACTIVE', 'ON_HOLD', 'DROPPED', 'REJOINED', 'ASSIGNED_NOT_ATTENDING'].includes(status)) throw new AppError('Invalid status', 400, 'INVALID_STATUS');
   if (!reason.trim()) throw new AppError('A reason is required', 400, 'MISSING_FIELDS');
   const current = student.enrollment?.status || 'ACTIVE';
   if (status === 'REJOINED' && !['ON_HOLD', 'DROPPED'].includes(current)) {
@@ -500,6 +500,7 @@ export const changeTrainingStatus = async (req: AuthRequest, res: Response) => {
     DROPPED: 'Dropped',
     ACTIVE: 'Marked active',
     REJOINED: 'Rejoined — previous progress restored',
+    ASSIGNED_NOT_ATTENDING: 'Marked assigned, not attending',
   };
   await addTimeline(student._id, status === 'REJOINED' ? 'REJOINED' : 'STATUS_CHANGED', titles[status], [reason, remarks].filter(Boolean).join(' • '), {}, req.user);
   res.json({ success: true, message: titles[status] });
@@ -1171,6 +1172,9 @@ export const getOverview = async (_req: AuthRequest, res: Response) => {
       } else if (s.currentBatch?.status === 'DELAYED') {
         reason = `Batch ${s.currentBatch.batchCode} delayed`;
         tone = 'DELAYED';
+      } else if (s.trainingStatus === 'ASSIGNED_NOT_ATTENDING') {
+        reason = 'Assigned, not attending';
+        tone = 'MISSED';
       } else if (s.trainingStatus === 'ON_HOLD') {
         reason = 'On hold';
         tone = 'ON_HOLD';
@@ -1178,7 +1182,7 @@ export const getOverview = async (_req: AuthRequest, res: Response) => {
       return reason ? { ...s, attentionReason: reason, attentionTone: tone } : null;
     })
     .filter(Boolean) as any[];
-  const priority = (r: string) => (r.startsWith('Needs') ? 0 : r.startsWith('Attendance') ? 1 : r.startsWith('Batch') ? 2 : r === 'On hold' ? 3 : 4);
+  const priority = (r: string) => (r.startsWith('Needs') ? 0 : r.startsWith('Attendance') ? 1 : r.startsWith('Batch') ? 2 : r === 'Assigned, not attending' ? 3 : r === 'On hold' ? 4 : 5);
   attention.sort((a, b) => priority(a.attentionReason) - priority(b.attentionReason));
 
   // Students whose next (or missed) subject matches an upcoming batch
@@ -1214,6 +1218,7 @@ export const getOverview = async (_req: AuthRequest, res: Response) => {
         offlineStudents: summaries.filter((s) => s.mode === 'OFFLINE').length,
         droppedOrOnHold: summaries.filter((s) => ['DROPPED', 'ON_HOLD'].includes(s.trainingStatus)).length,
         rejoining: summaries.filter((s) => s.trainingStatus === 'REJOINED').length,
+        assignedNotAttending: summaries.filter((s) => s.trainingStatus === 'ASSIGNED_NOT_ATTENDING').length,
         runningBatches: batches.filter((b) => b.status === 'RUNNING').length,
         upcomingBatches: batches.filter((b) => b.status === 'UPCOMING').length,
         delayedBatches: batches.filter((b) => b.status === 'DELAYED').length,

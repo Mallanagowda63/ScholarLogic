@@ -11,8 +11,9 @@ export const fmtDate = (d?: string | Date | null) =>
 
 export const fmtMode = (m?: string) => (m === 'ONLINE' ? 'Online' : m === 'OFFLINE' ? 'Offline' : m === 'HYBRID' ? 'Hybrid' : '—');
 
+const LABELS: Record<string, string> = { ASSIGNED_NOT_ATTENDING: 'Assigned, not attending' };
 export const humanize = (s?: string | null) =>
-  s ? s.replace(/_/g, ' ').toLowerCase().replace(/^\w/, (c) => c.toUpperCase()) : '—';
+  s ? LABELS[s] || s.replace(/_/g, ' ').toLowerCase().replace(/^\w/, (c) => c.toUpperCase()) : '—';
 
 // ---------------------------------------------------------------------------
 // Status colours (Green completed, Blue attending, Grey upcoming, Orange reallocation, Red dropped/missed)
@@ -55,6 +56,7 @@ const STATUS_TONE: Record<string, Tone> = {
   MISSED: 'red',
   DROPPED: 'red',
   ON_HOLD: 'amber',
+  ASSIGNED_NOT_ATTENDING: 'orange',
   PAUSED: 'amber',
   ACTIVE: 'green',
   REJOINED: 'purple',
@@ -484,14 +486,20 @@ export const TrainingStatusModal: React.FC<{
               <option value="REJOINED">Rejoin (restore previous progress)</option>
             ) : (
               <>
+                {current !== 'ASSIGNED_NOT_ATTENDING' && <option value="ASSIGNED_NOT_ATTENDING">Assigned, not attending</option>}
                 <option value="ON_HOLD">On Hold</option>
                 <option value="DROPPED">Dropped</option>
               </>
             )}
-            <option value="ACTIVE">Active</option>
+            {current !== 'ACTIVE' && <option value="ACTIVE">Active</option>}
           </select>
         </Field>
-        {!paused && status !== 'ACTIVE' && (
+        {status === 'ASSIGNED_NOT_ATTENDING' && (
+          <p className="rounded-xl bg-orange-50 dark:bg-orange-950/40 p-3 text-[11px] text-orange-800 dark:text-orange-300">
+            The student keeps their course and batch seat. This only marks that they are not coming to class.
+          </p>
+        )}
+        {!paused && ['ON_HOLD', 'DROPPED'].includes(status) && (
           <p className="rounded-xl bg-amber-50 dark:bg-amber-950/40 p-3 text-[11px] text-amber-800 dark:text-amber-300">
             The student's current batch seat will be released. Completed subjects and topic progress are kept, and the student can rejoin later.
           </p>

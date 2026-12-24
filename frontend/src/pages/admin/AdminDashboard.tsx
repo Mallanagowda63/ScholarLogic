@@ -140,6 +140,7 @@ const TrackingOverview: React.FC<{ data: any }> = ({ data }) => {
     ['Offline', m.offlineStudents, 'slate', '/admin/students?mode=OFFLINE'],
     ['Dropped / On Hold', m.droppedOrOnHold, 'red', '/admin/students?status=DROPPED,ON_HOLD'],
     ['Rejoining', m.rejoining, 'purple', '/admin/students?status=REJOINED'],
+    ['Assigned, Not Attending', m.assignedNotAttending ?? 0, 'orange', '/admin/students?status=ASSIGNED_NOT_ATTENDING'],
     ['Running Batches', m.runningBatches, 'blue', '/admin/batches'],
     ['Upcoming Batches', m.upcomingBatches, 'slate', '/admin/batches'],
     ['Delayed Batches', m.delayedBatches, 'orange', '/admin/batches'],

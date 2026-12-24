@@ -417,6 +417,10 @@ export async function answerQuestion(text: string, all: any[]): Promise<Answer |
       const list = all.filter((s) => !inBatch.has(String(s._id)) && ['ACTIVE', 'REJOINED'].includes(s.enrollment?.status || 'ACTIVE'));
       return pick('NO_BATCH', 'Active students not in any batch', list, (n) => `${plural(n, 'active student')} are not in any batch right now.`, { link: { path: '/admin/next-allocations', label: 'Open Next Allocations' } });
     }
+    case 'ASSIGNED_NOT_ATTENDING':
+      return pick('ASSIGNED_NOT_ATTENDING', 'Assigned, not attending', statusIs('ASSIGNED_NOT_ATTENDING'), (n) => `${plural(n, 'student')} have a course or batch but are not attending.`, {
+        link: { path: '/admin/students?status=ASSIGNED_NOT_ATTENDING', label: 'Open on Students page' },
+      });
     case 'ON_HOLD':
       return pick('ON_HOLD', 'On hold', statusIs('ON_HOLD'), (n) => `${plural(n, 'student')} are on hold.`, { link: { path: '/admin/students?status=ON_HOLD', label: 'Open on Students page' } });
     case 'DROPPED':
@@ -432,7 +436,7 @@ export async function answerQuestion(text: string, all: any[]): Promise<Answer |
     case 'TOTAL': {
       const c = (st: string) => statusIs(st).length;
       return pick('TOTAL', 'All students', all, (n) => `There are ${n} students in ScholarLogic.`, {
-        lines: [`Active: ${c('ACTIVE')}`, `Rejoined: ${c('REJOINED')}`, `On hold: ${c('ON_HOLD')}`, `Dropped: ${c('DROPPED')}`, `No course yet: ${all.filter((s) => !s.enrollment?.courseId).length}`],
+        lines: [`Active: ${c('ACTIVE')}`, `Rejoined: ${c('REJOINED')}`, `Assigned, not attending: ${c('ASSIGNED_NOT_ATTENDING')}`, `On hold: ${c('ON_HOLD')}`, `Dropped: ${c('DROPPED')}`, `No course yet: ${all.filter((s) => !s.enrollment?.courseId).length}`],
       });
     }
     case 'IN_COURSE_OR_BATCH': {
@@ -453,7 +457,7 @@ export async function answerQuestion(text: string, all: any[]): Promise<Answer |
         const list = all.filter((s) => String(s.enrollment?.courseId?._id || '') === String(best.c._id));
         const c = (st: string) => list.filter((s) => (s.enrollment?.status || 'ACTIVE') === st).length;
         return pick('IN_COURSE_OR_BATCH', `Students in ${best.c.name}`, list, (n) => `${plural(n, 'student')} are in ${best.c.name}.`, {
-          lines: [`Active: ${c('ACTIVE') + c('REJOINED')}`, `On hold: ${c('ON_HOLD')}`, `Dropped: ${c('DROPPED')}`],
+          lines: [`Active: ${c('ACTIVE') + c('REJOINED')}`, `Assigned, not attending: ${c('ASSIGNED_NOT_ATTENDING')}`, `On hold: ${c('ON_HOLD')}`, `Dropped: ${c('DROPPED')}`],
         });
       }
       return { id: 'IN_COURSE_OR_BATCH', title: 'Not found', count: null, text: `I could not find a course or batch called "${arg}". Try the batch code (like PY-B01) or the course name.` };
@@ -543,7 +547,7 @@ export async function answerQuestion(text: string, all: any[]): Promise<Answer |
         count: null,
         text: `Here is the full picture for ${todayIST()}.`,
         lines: [
-          `Students: ${total} (active ${c('ACTIVE') + c('REJOINED')}, on hold ${c('ON_HOLD')}, dropped ${c('DROPPED')})`,
+          `Students: ${total} (active ${c('ACTIVE') + c('REJOINED')}, assigned but not attending ${c('ASSIGNED_NOT_ATTENDING')}, on hold ${c('ON_HOLD')}, dropped ${c('DROPPED')})`,
           `No course yet: ${all.filter((s) => !s.enrollment?.courseId).length}`,
           `Logged in: ${used} · not logged in yet: ${all.filter((s) => ['NEVER', 'SENT'].includes(keyOf(s))).length}`,
           `Courses: ${courses} · trainers: ${trainers}`,
@@ -852,7 +856,7 @@ async function absentToday() {
     OnlineAttendance.distinct('studentId', { localDate: today, studentId: { $in: ids } }),
   ]);
   const present = new Set([...punched, ...online].map(String));
-  const students = await Student.find({ _id: { $in: ids.filter((x) => !present.has(String(x))) }, 'enrollment.status': { $in: ['ACTIVE', 'REJOINED', null] } })
+  const students = await Student.find({ _id: { $in: ids.filter((x) => !present.has(String(x))) }, 'enrollment.status': { $in: ['ACTIVE', 'REJOINED', 'ASSIGNED_NOT_ATTENDING', null] } })
     .select(STUDENT_FIELDS)
     .populate('userId', 'fullName email isActive lastLoginAt refreshToken')
     .populate('enrollment.courseId', 'name')

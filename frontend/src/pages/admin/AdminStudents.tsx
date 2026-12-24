@@ -22,7 +22,7 @@ import {
 } from './tracking/shared';
 
 const ALLOCATION_OPTIONS = ['ALLOCATED', 'WAITING', 'REALLOCATION_REQUIRED', 'PAUSED', 'COMPLETED', 'NOT_ENROLLED'];
-const STATUS_OPTIONS = ['ACTIVE', 'ON_HOLD', 'DROPPED', 'REJOINED', 'DROPPED,ON_HOLD'];
+const STATUS_OPTIONS = ['ACTIVE', 'ASSIGNED_NOT_ATTENDING', 'ON_HOLD', 'DROPPED', 'REJOINED', 'DROPPED,ON_HOLD'];
 // Tab value for students with no course / no current subject yet
 const NONE = '__NONE__';
 const SHEET = 'sheet:';
@@ -208,7 +208,7 @@ export const AdminStudents: React.FC = () => {
           {select('batch', 'All batches', options.batch, (o) => `${o === NONE ? 'No batch yet' : o.startsWith(SHEET) ? `${o.slice(SHEET.length)} • class sheet` : o} (${batchCount(o)})`)}
           {select('trainer', 'All trainers', options.trainer, (o) => `${o === NONE ? 'No trainer yet' : o} (${trainerCount(o)})`)}
           {select('mode', 'Any mode', ['ONLINE', 'OFFLINE', 'HYBRID', 'CONVERTED'], (o) => { const n = o === 'CONVERTED' ? students.filter((x) => x.convertedToOnline).length : students.filter((x) => x.mode === o).length; return `${o === 'CONVERTED' ? 'Converted to online' : fmtMode(o)} (${n})`; })}
-          {select('status', 'Any status', STATUS_OPTIONS, (o) => (o === 'DROPPED,ON_HOLD' ? 'Dropped or on hold' : o.replace('_', ' ')))}
+          {select('status', 'Any status', STATUS_OPTIONS, (o) => (o === 'DROPPED,ON_HOLD' ? 'Dropped or on hold' : o === 'ASSIGNED_NOT_ATTENDING' ? 'Assigned, not attending' : o.replace('_', ' ')))}
           <input type="month" className={`${inputClass} !py-1.5 text-xs`} value={f.month} onChange={setFilter('month')} aria-label="Joining month" title="Joining month" />
           {select('allocation', 'Allocation', ALLOCATION_OPTIONS, (o) => o.replace(/_/g, ' '))}
         </div>

@@ -31,7 +31,8 @@ export interface IEsslProfile {
   applyType: string;
 }
 
-export type TrainingStatus = 'ACTIVE' | 'ON_HOLD' | 'DROPPED' | 'REJOINED';
+// ASSIGNED_NOT_ATTENDING: has a course / batch seat but is not coming to class (seat is kept)
+export type TrainingStatus = 'ACTIVE' | 'ON_HOLD' | 'DROPPED' | 'REJOINED' | 'ASSIGNED_NOT_ATTENDING';
 
 // Batch-tracking enrollment: which program the student is in and how they attend
 export interface IEnrollment {
@@ -199,7 +200,7 @@ const StudentSchema = new Schema<IStudent>(
       joiningDate: { type: Date },
       mode: { type: String, enum: ['ONLINE', 'OFFLINE', 'HYBRID'], default: 'OFFLINE' },
       preferredTiming: { type: String, default: '' },
-      status: { type: String, enum: ['ACTIVE', 'ON_HOLD', 'DROPPED', 'REJOINED'], default: 'ACTIVE' },
+      status: { type: String, enum: ['ACTIVE', 'ON_HOLD', 'DROPPED', 'REJOINED', 'ASSIGNED_NOT_ATTENDING'], default: 'ACTIVE' },
       remarks: { type: String, default: '' },
     },
     address: { type: String, default: '' },
@@ -209,7 +210,7 @@ const StudentSchema = new Schema<IStudent>(
     // Append-only histories; never rewrite past entries
     statusHistory: [
       {
-        status: { type: String, enum: ['ACTIVE', 'ON_HOLD', 'DROPPED', 'REJOINED'] },
+        status: { type: String, enum: ['ACTIVE', 'ON_HOLD', 'DROPPED', 'REJOINED', 'ASSIGNED_NOT_ATTENDING'] },
         date: { type: Date, default: Date.now },
         reason: { type: String, default: '' },
         remarks: { type: String, default: '' },
