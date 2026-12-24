@@ -901,7 +901,7 @@ router.get(
 // ------------------------------------------------------------------------------------------------
 
 async function snapshot(studentId: mongoose.Types.ObjectId) {
-  const s: any = await Student.findById(studentId).select('studentId biometricId phone enrollment loginSharedAt userId').populate('userId', 'fullName email isActive').populate('enrollment.courseId', 'name').lean();
+  const s: any = await Student.findById(studentId).select('studentId biometricId phone enrollment loginSharedAt userId college degree branch address dateOfBirth gender').populate('userId', 'fullName email isActive').populate('enrollment.courseId', 'name').lean();
   if (!s) return null;
   const allocs = await StudentBatchAllocation.find({ studentId, status: { $in: ACTIVE_ALLOCATION_STATUSES } }).populate('batchId', 'batchCode').lean();
   return {
@@ -913,6 +913,13 @@ async function snapshot(studentId: mongoose.Types.ObjectId) {
     status: s.enrollment?.status || 'ACTIVE',
     batches: (allocs as any[]).map((a) => a.batchId?.batchCode).filter(Boolean).sort().join(', '),
     loginSentAt: s.loginSharedAt ? new Date(s.loginSharedAt).toISOString() : '',
+    timing: s.enrollment?.preferredTiming || '',
+    college: s.college || '',
+    degree: s.degree || '',
+    branch: s.branch || '',
+    address: s.address || '',
+    dateOfBirth: s.dateOfBirth || '',
+    gender: s.gender || '',
   };
 }
 
@@ -921,7 +928,7 @@ const diff = (before: any, after: any) => {
   const b: Record<string, unknown> = {};
   const a: Record<string, unknown> = {};
   for (const k of Object.keys({ ...(before || {}), ...(after || {}) })) {
-    if (k === 'name') continue;
+    if (k === 'code') continue;
     if (String(before?.[k] ?? '') !== String(after?.[k] ?? '')) {
       b[k] = before?.[k] ?? '';
       a[k] = after?.[k] ?? '';
@@ -1005,6 +1012,42 @@ router.post(
       ipAddress: req.ip,
     }).catch(() => undefined);
     return { message: `Login sent to ${email}${newPassword ? ' (with a new password, because none was on record)' : ''}`, data: { loginId, email, newPassword } };
+  })
+);
+
+// Edit details: one form for name, phone, email, timing and profile fields. Only what was typed differently changes.
+const EXTRA_FIELDS = ['college', 'degree', 'branch', 'address', 'dateOfBirth', 'gender'] as const;
+router.post(
+  '/students/:id/details',
+  change('EDIT_DETAILS', 'Edited details', async ({ req, studentId, before }) => {
+    const b = req.body || {};
+    const str = (v: unknown, max = 200) => (typeof v === 'string' ? v.trim().slice(0, max) : undefined);
+    const fullName = str(b.fullName, 120);
+    if (fullName !== undefined && !fullName) throw new AppError('The name cannot be empty', 400, 'MISSING_FIELDS');
+    let phone = str(b.phone, 30);
+    if (phone) {
+      const p = phoneFrom(phone);
+      if (!p) throw new AppError('Type a 10-digit mobile number', 400, 'BAD_PHONE');
+      phone = p === phoneDigits(before.phone) ? undefined : p;
+    }
+    const email = str(b.email, 120)?.toLowerCase();
+    if (email && !looksLikeEmail(email)) throw new AppError('Type a full email address, like name@gmail.com', 400, 'BAD_EMAIL');
+    const main: Record<string, string> = {};
+    if (fullName && fullName !== before.name) main.fullName = fullName;
+    if (phone) main.phone = phone;
+    if (email && email !== before.email) main.email = email;
+    const timing = str(b.preferredTiming, 80);
+    if (timing !== undefined && timing !== before.timing) main.preferredTiming = timing;
+    if (Object.keys(main).length) await runController(updateTrackedStudent, req, { id: String(studentId) }, main);
+    const extra: Record<string, string> = {};
+    for (const k of EXTRA_FIELDS) {
+      const v = str(b[k], k === 'address' ? 400 : 120);
+      if (v !== undefined && v !== (before as any)[k]) extra[k] = v;
+    }
+    if (Object.keys(extra).length) await Student.updateOne({ _id: studentId }, { $set: extra });
+    const n = Object.keys(main).length + Object.keys(extra).length;
+    if (!n) throw new AppError('Nothing was changed', 400, 'NO_CHANGE');
+    return { message: `Saved ${n} change${n > 1 ? 's' : ''}` };
   })
 );
 

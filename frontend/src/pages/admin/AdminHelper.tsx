@@ -29,6 +29,7 @@ import {
   Activity,
   Sparkles,
   MessageCircle,
+  Pencil,
   Clock,
 } from 'lucide-react';
 import { api } from '../../services/api';
@@ -126,13 +127,13 @@ const ActionDialog: React.FC<{ action: HelperAction; onClose: () => void; onDone
 
   return (
     <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/50 p-3 sm:items-center" onClick={onClose}>
-      <div className="w-full max-w-lg rounded-2xl bg-white p-5 shadow-2xl dark:bg-slate-900" onClick={(e) => e.stopPropagation()}>
+      <div className="max-h-[92vh] w-full max-w-lg overflow-y-auto rounded-2xl bg-white p-5 shadow-2xl dark:bg-slate-900" onClick={(e) => e.stopPropagation()}>
         <h3 className="mb-4 text-xl font-bold">{action.title}</h3>
         {error && <p className="mb-4 rounded-xl bg-red-50 p-3 text-base font-semibold text-red-800 dark:bg-red-950/50 dark:text-red-300">{error}</p>}
         {step === 'FILL' ? (
           <>
             <div className="space-y-4">
-              {(action.fields || []).map((f) => (
+              {(action.fields || []).map((f, i) => (
                 <label key={f.key} className="block">
                   <span className="mb-1.5 block text-sm font-semibold text-slate-700 dark:text-slate-200">{f.label}</span>
                   {f.type === 'select' ? (
@@ -147,7 +148,7 @@ const ActionDialog: React.FC<{ action: HelperAction; onClose: () => void; onDone
                   ) : f.type === 'textarea' ? (
                     <textarea className={INPUT} rows={3} value={values[f.key]} placeholder={f.placeholder} onChange={(e) => setValues({ ...values, [f.key]: e.target.value })} />
                   ) : (
-                    <input className={INPUT} type={f.type} value={values[f.key]} placeholder={f.placeholder} onChange={(e) => setValues({ ...values, [f.key]: e.target.value })} autoFocus />
+                    <input className={INPUT} type={f.type} value={values[f.key]} placeholder={f.placeholder} onChange={(e) => setValues({ ...values, [f.key]: e.target.value })} autoFocus={i === 0} />
                   )}
                 </label>
               ))}
@@ -306,6 +307,44 @@ export const AdminHelperStudent: React.FC = () => {
           : `${who} has no email yet. Add the email first.`,
       run: () => post('send-login'),
     });
+  const DETAIL_FIELDS: { key: string; label: string; type: 'text' | 'tel' | 'email' | 'textarea' | 'select'; value: string; options?: { value: string; label: string }[] }[] = [
+    { key: 'fullName', label: 'Full name', type: 'text', value: s.fullName },
+    { key: 'phone', label: 'Phone', type: 'tel', value: s.phone },
+    { key: 'email', label: 'Email', type: 'email', value: s.email },
+    { key: 'preferredTiming', label: 'Preferred timing', type: 'text', value: s.preferredTiming },
+    { key: 'dateOfBirth', label: 'Date of birth', type: 'text', value: s.dateOfBirth },
+    {
+      key: 'gender',
+      label: 'Gender',
+      type: 'select',
+      value: s.gender,
+      options: ['Male', 'Female', 'Other'].concat(s.gender && !['Male', 'Female', 'Other'].includes(s.gender) ? [s.gender] : []).map((g) => ({ value: g, label: g })),
+    },
+    { key: 'college', label: 'College', type: 'text', value: s.college },
+    { key: 'degree', label: 'Degree', type: 'text', value: s.degree },
+    { key: 'branch', label: 'Branch', type: 'text', value: s.branch },
+    { key: 'address', label: 'Address', type: 'textarea', value: s.address },
+  ];
+  const editDetails = () =>
+    setAction({
+      title: `Edit details of ${s.fullName}`,
+      fields: DETAIL_FIELDS.map((f) =>
+        f.type === 'select'
+          ? { key: f.key, label: f.label, type: 'select' as const, options: f.options || [], initial: f.value || '', required: false }
+          : { key: f.key, label: f.label, type: f.type as 'text' | 'tel' | 'email' | 'textarea', initial: f.value || '', required: f.key === 'fullName' }
+      ),
+      confirm: (v) => {
+        const changed = DETAIL_FIELDS.filter((f) => (v[f.key] || '').trim() !== (f.value || '').trim());
+        return changed.length
+          ? `Save these changes for ${who}: ${changed.map((f) => `${f.label}: "${f.value || '(empty)'}" → "${(v[f.key] || '').trim() || '(empty)'}"`).join('; ')}.`
+          : 'Nothing was changed.';
+      },
+      run: (v) => {
+        const body: Record<string, string> = {};
+        for (const f of DETAIL_FIELDS) if ((v[f.key] || '').trim() !== (f.value || '').trim()) body[f.key] = (v[f.key] || '').trim();
+        return post('details', body);
+      },
+    });
   const changePhone = () =>
     setAction({
       title: 'Change phone',
@@ -430,6 +469,9 @@ export const AdminHelperStudent: React.FC = () => {
               <h1 className="text-2xl font-bold text-slate-900 dark:text-white">{s.fullName}</h1>
               <CodeBadge code={s.code} />
               <Chip cls={st.cls}>{st.text}</Chip>
+              <button type="button" onClick={editDetails} className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 shadow-sm hover:border-brand-300 hover:text-brand-700 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200">
+                <Pencil className="h-3.5 w-3.5" /> Edit details
+              </button>
             </div>
             <div className="mt-2 flex flex-wrap gap-2">
               <Chip cls={s.course ? undefined : 'bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-300'}>
@@ -486,7 +528,20 @@ export const AdminHelperStudent: React.FC = () => {
       </div>
 
       <div className="grid gap-5 lg:grid-cols-2">
-        <Box icon={UserCheck} title="Profile" actions={<Link to={`/admin/students/${s._id}`} className="text-base font-semibold text-brand-700 underline dark:text-brand-300">Full journey page</Link>}>
+        <Box
+          icon={UserCheck}
+          title="Profile"
+          actions={
+            <>
+              <button type="button" onClick={editDetails} className={BTN_SOFT}>
+                <Pencil className="h-4 w-4" /> Edit
+              </button>
+              <Link to={`/admin/students/${s._id}`} className={BTN_SOFT}>
+                Full journey page
+              </Link>
+            </>
+          }
+        >
           <Row label="SCLR code">{s.code}</Row>
           <Row label="Student ID">{s.studentId}</Row>
           <Row label="Phone">{s.phone}</Row>
@@ -495,6 +550,8 @@ export const AdminHelperStudent: React.FC = () => {
           <Row label="Mode">{words(s.mode)}</Row>
           <Row label="Preferred timing">{s.preferredTiming}</Row>
           <Row label="College">{[s.college, s.degree, s.branch].filter(Boolean).join(' · ')}</Row>
+          <Row label="Date of birth">{s.dateOfBirth}</Row>
+          <Row label="Gender">{s.gender}</Row>
           <Row label="Address">{s.address}</Row>
           {s.lastStatusChange && (
             <Row label="Last status change">

@@ -179,6 +179,19 @@ describe('Admin Helper: API', () => {
     expect(history.body.data.logs[0].action).toBe('CHANGE_PHONE');
   });
 
+  it('edit details saves only what changed and logs before → after', async () => {
+    const res = await post(`/students/${made.varunC._id}/details`, { fullName: 'Varun Chandra', phone: '98450 12345', email: 'varun.c@gmail.com', college: 'RV College', address: '' });
+    expect(res.status).toBe(200);
+    expect(res.body.message).toBe('Saved 2 changes');
+    expect((await User.findById(made.varunC.userId))!.fullName).toBe('Varun Chandra');
+    expect((await Student.findById(made.varunC._id))!.college).toBe('RV College');
+    const log: any = await HelperLog.findOne({ action: 'EDIT_DETAILS' }).lean();
+    expect(log.before).toEqual({ name: 'Varun C', college: '' });
+    expect(log.after).toEqual({ name: 'Varun Chandra', college: 'RV College' });
+    expect((await post(`/students/${made.varunC._id}/details`, { fullName: 'Varun Chandra' })).status).toBe(400); // nothing changed
+    expect((await post(`/students/${made.varunC._id}/details`, { email: 'not-an-email' })).status).toBe(400);
+  });
+
   it('a bad phone is refused, and a failed send is logged too', async () => {
     expect((await post(`/students/${made.varunK._id}/phone`, { phone: '12345' })).status).toBe(400);
     // No email provider in tests: the send fails, nothing is marked as sent, the try is in History
