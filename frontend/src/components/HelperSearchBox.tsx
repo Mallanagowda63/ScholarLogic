@@ -268,6 +268,11 @@ export const HelperSearchBox: React.FC = () => {
   const [loading, setLoading] = useState(false);
   const [data, setData] = useState<HelperSearchResult | null>(null);
 
+  // Start loading the student list on the server now, so the first search is quick
+  useEffect(() => {
+    api.get('/admin/helper/warm').catch(() => {});
+  }, []);
+
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
@@ -300,11 +305,18 @@ export const HelperSearchBox: React.FC = () => {
     setLoading(true);
     const t = setTimeout(() => {
       searchHelper(text)
-        .then((d) => setData(d))
-        .catch(() => setData(null))
-        .finally(() => setLoading(false));
-    }, 250);
-    return () => clearTimeout(t);
+        .then((d) => {
+          // Only the answer for what is typed now: a slower, older answer never replaces it
+          if (!stale) setData(d);
+        })
+        .catch(() => undefined)
+        .finally(() => !stale && setLoading(false));
+    }, 200);
+    let stale = false;
+    return () => {
+      stale = true;
+      clearTimeout(t);
+    };
   }, [q]);
 
   const submit = (e: React.FormEvent) => {
@@ -344,7 +356,7 @@ export const HelperSearchBox: React.FC = () => {
           )}
         </div>
       </form>
-      {open && q.trim() && data && data.q === q.trim() && (
+      {open && q.trim() && data && (
         <div className="absolute left-0 right-0 top-full z-40 mt-2 max-h-[70vh] overflow-y-auto rounded-2xl border border-slate-200 bg-slate-50 p-3 shadow-2xl dark:border-slate-700 dark:bg-slate-950">
           <HelperResults data={data} onPick={() => setOpen(false)} />
         </div>

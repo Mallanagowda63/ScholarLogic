@@ -77,13 +77,47 @@ const oid = (v: unknown, what: string) => {
 
 const STUDENT_FIELDS = 'studentId biometricId phone enrollment userId loginSharedAt createdAt';
 
-/** Every student with the few fields search needs (a few hundred, so matching is done here, not in Mongo) */
-const loadAll = (): Promise<any[]> =>
+/** Every student with the few fields search needs (a few hundred, so matching is done here, not in Mongo).
+ * No avatarUrl here: some are large pictures stored as text, so they are fetched only for the students shown. */
+const fetchAll = (): Promise<any[]> =>
   Student.find({})
     .select(STUDENT_FIELDS)
-    .populate('userId', 'fullName email isActive lastLoginAt refreshToken avatarUrl')
+    .populate('userId', 'fullName email isActive lastLoginAt refreshToken')
     .populate('enrollment.courseId', 'name')
-    .lean();
+    .lean()
+    .exec(); // a real Promise: the kept list is awaited many times
+
+// The list is kept for a short while so each search answers at once. Older than FRESH_MS: answered from the
+// kept list while a new one loads in the background. Older than MAX_MS (or after a change here): loaded again first.
+const FRESH_MS = 30_000;
+const MAX_MS = 5 * 60_000;
+let allCache: { at: number; data: Promise<any[]> } | null = null;
+let refreshing = false;
+const loadAll = (): Promise<any[]> => {
+  const age = allCache ? Date.now() - allCache.at : Infinity;
+  if (allCache && age < FRESH_MS) return allCache.data;
+  if (allCache && age < MAX_MS) {
+    if (!refreshing) {
+      refreshing = true;
+      const next = fetchAll();
+      next
+        .then(() => (allCache = { at: Date.now(), data: next }))
+        .catch(() => undefined)
+        .finally(() => (refreshing = false));
+    }
+    return allCache.data;
+  }
+  const data = fetchAll();
+  allCache = { at: Date.now(), data };
+  data.catch(() => (allCache = null));
+  return data;
+};
+/** A change made here must show at once: drop the kept lists */
+const forgetLists = () => {
+  allCache = null;
+  todayCache = null;
+};
+let todayCache: { at: number; data: Promise<any> } | null = null;
 
 const loginStatus = (s: any) => {
   const u = s.userId || {};
@@ -98,17 +132,21 @@ const loginStatus = (s: any) => {
 async function summaries(students: any[]) {
   if (!students.length) return [];
   const ids = students.map((s) => s._id);
-  const [photos, allocations] = await Promise.all([
-    ProfilePhoto.find({ userId: { $in: students.map((s) => s.userId?._id).filter(Boolean) } }).select('userId').lean(),
+  const userIds = students.map((s) => s.userId?._id).filter(Boolean);
+  const [photos, avatars, allocations] = await Promise.all([
+    ProfilePhoto.find({ userId: { $in: userIds } }).select('userId').lean(),
+    User.find({ _id: { $in: userIds }, avatarUrl: { $nin: ['', null] } }).select('avatarUrl').lean(),
     StudentBatchAllocation.find({ studentId: { $in: ids }, status: { $in: ACTIVE_ALLOCATION_STATUSES } })
       .select('studentId batchId')
       .populate('batchId', 'batchCode timing')
       .lean(),
   ]);
   const hasPhoto = new Set(photos.map((p) => String(p.userId)));
+  const avatarOf = new Map((avatars as any[]).map((u) => [String(u._id), String(u.avatarUrl || '')]));
   return students.map((s) => {
     const u = s.userId || {};
-    const avatar = u.avatarUrl && !/unsplash/.test(u.avatarUrl) ? u.avatarUrl : '';
+    const url = u.avatarUrl || avatarOf.get(String(u._id)) || '';
+    const avatar = url && !/unsplash/.test(url) ? url : '';
     return {
       _id: String(s._id),
       code: codeOf(s),
@@ -816,7 +854,7 @@ async function absentToday() {
   const present = new Set([...punched, ...online].map(String));
   const students = await Student.find({ _id: { $in: ids.filter((x) => !present.has(String(x))) }, 'enrollment.status': { $in: ['ACTIVE', 'REJOINED', null] } })
     .select(STUDENT_FIELDS)
-    .populate('userId', 'fullName email isActive lastLoginAt refreshToken avatarUrl')
+    .populate('userId', 'fullName email isActive lastLoginAt refreshToken')
     .populate('enrollment.courseId', 'name')
     .lean();
   return students;
@@ -832,6 +870,17 @@ async function esslStatus() {
 router.get(
   '/today',
   asyncHandler(async (_req: AuthRequest, res: Response) => {
+    if (!todayCache || Date.now() - todayCache.at > 60_000) {
+      const data = todayCounts();
+      todayCache = { at: Date.now(), data };
+      data.catch(() => (todayCache = null));
+    }
+    res.json({ success: true, data: await todayCache.data });
+  })
+);
+
+async function todayCounts() {
+  {
     const all = await loadAll();
     const [pendingRegistrations, idCardWaiting, absent, essl] = await Promise.all([
       StudentRegistration.countDocuments({ verificationStatus: 'PENDING' }),
@@ -841,21 +890,24 @@ router.get(
     ]);
     const noCourse = all.filter((s: any) => !s.enrollment?.courseId).length;
     const dups = duplicateGroups(all);
-    res.json({
-      success: true,
-      data: {
-        date: todayIST(),
-        sunday: new Date(`${todayIST()}T12:00:00Z`).getUTCDay() === 0,
-        pendingRegistrations,
-        idCardWaiting,
-        noCourse,
-        duplicates: dups.length,
-        absentToday: absent.length,
-        essl,
-      },
-    });
-  })
-);
+    return {
+      date: todayIST(),
+      sunday: new Date(`${todayIST()}T12:00:00Z`).getUTCDay() === 0,
+      pendingRegistrations,
+      idCardWaiting,
+      noCourse,
+      duplicates: dups.length,
+      absentToday: absent.length,
+      essl,
+    };
+  }
+}
+
+// Opened the admin panel: load the student list now, so the first search is quick
+router.get('/warm', (_req, res) => {
+  void loadAll().catch(() => undefined);
+  res.json({ success: true });
+});
 
 router.get(
   '/today/duplicates',
@@ -968,6 +1020,7 @@ const change = (action: string, label: string, fn: Change) =>
     const who = { userId: req.user?.userId, userName: req.user?.fullName || '', userEmail: req.user?.email || '' };
     try {
       const out = await fn({ req, studentId, before });
+      forgetLists();
       const logId = out.logStudentId || studentId;
       const after = (await snapshot(logId)) || before;
       const { b, a } = diff(logId.equals(studentId) ? before : {}, after);
