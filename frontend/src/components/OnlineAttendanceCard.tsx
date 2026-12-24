@@ -1,9 +1,10 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import QRCode from 'qrcode';
-import { CalendarCheck, CheckCircle2, QrCode, RefreshCw, Smartphone } from 'lucide-react';
+import { CalendarCheck, CheckCircle2, Hand, QrCode, RefreshCw, Smartphone } from 'lucide-react';
+import { useNavigate } from 'react-router-dom';
 import { api } from '../services/api';
 
-// Online students: scan this QR with your phone to mark today's attendance.
+// Online students: tap "Mark my attendance" (works on a phone) or scan this QR with a phone to mark today's attendance.
 // The code changes every minute; attendance is separate from the eSSL machine.
 
 interface QrData {
@@ -28,6 +29,7 @@ export const OnlineAttendanceCard: React.FC = () => {
   const [img, setImg] = useState('');
   const [history, setHistory] = useState<{ records: Rec[]; thisMonth: number } | null>(null);
   const [error, setError] = useState('');
+  const navigate = useNavigate();
 
   const load = useCallback(() => {
     api
@@ -52,6 +54,12 @@ export const OnlineAttendanceCard: React.FC = () => {
   }, [load]);
 
   const marked = qr?.markedToday;
+  // Same page the QR opens, on this device: most online students join class on their phone and cannot scan their own screen
+  const markHere = () => {
+    if (!qr) return;
+    const u = new URL(qr.checkInUrl);
+    navigate(`${u.pathname}${u.search}`);
+  };
 
   return (
     <section className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 shadow-sm">
@@ -60,7 +68,7 @@ export const OnlineAttendanceCard: React.FC = () => {
           <h2 className="flex items-center gap-2 text-lg font-extrabold text-slate-900 dark:text-white">
             <QrCode className="h-5 w-5 text-brand-600" /> Online Attendance
           </h2>
-          <p className="text-xs text-slate-500">Scan the code with your phone once a day, during or after your online class.</p>
+          <p className="text-xs text-slate-500">Mark it once a day, during or after your online class: tap the button, or scan the code with your phone.</p>
         </div>
         {history && (
           <span className="rounded-full bg-brand-50 dark:bg-brand-950/50 px-3 py-1 text-xs font-bold text-brand-700 dark:text-brand-300">
@@ -94,12 +102,22 @@ export const OnlineAttendanceCard: React.FC = () => {
 
         <div className="min-w-0 space-y-4">
           {!marked && (
+            <button
+              type="button"
+              onClick={markHere}
+              disabled={!qr}
+              className="inline-flex w-full sm:w-auto items-center justify-center gap-2 rounded-xl bg-brand-600 px-5 py-3 text-sm font-extrabold text-white shadow-md hover:bg-brand-700 disabled:opacity-50"
+            >
+              <Hand className="h-4 w-4" /> Mark my attendance for today
+            </button>
+          )}
+          {!marked && (
             <ol className="space-y-2 text-sm text-slate-700 dark:text-slate-300">
               <li className="flex gap-2">
-                <Smartphone className="mt-0.5 h-4 w-4 shrink-0 text-brand-600" /> Open your phone camera and point it at the QR code.
+                <Smartphone className="mt-0.5 h-4 w-4 shrink-0 text-brand-600" /> Tap the button above, or, if this page is open on a laptop, scan the QR code with your phone camera.
               </li>
               <li className="flex gap-2">
-                <CalendarCheck className="mt-0.5 h-4 w-4 shrink-0 text-brand-600" /> Tap the link, check your details, write today's class or topic, and submit.
+                <CalendarCheck className="mt-0.5 h-4 w-4 shrink-0 text-brand-600" /> Check your details, write today's class or topic, and submit.
               </li>
               <li className="flex gap-2">
                 <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-brand-600" /> This box turns green when your attendance is saved.

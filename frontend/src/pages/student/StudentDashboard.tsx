@@ -26,7 +26,7 @@ import {
 
 export const StudentDashboard: React.FC = () => {
   const { user, studentProfile } = useAuth();
-  const isOnlineStudent = (studentProfile as any)?.enrollment?.mode === 'ONLINE';
+  const isOnlineStudent = ['ONLINE', 'HYBRID'].includes((studentProfile as any)?.enrollment?.mode);
   const [data, setData] = useState<any>(null);
   const [loading, setLoading] = useState(true);
   // Placement banners are managed by admins / the placement team (Banners page) and stored in the database
@@ -106,6 +106,9 @@ export const StudentDashboard: React.FC = () => {
           ...banners,
         ]}
       />
+
+      {/* Online students: attendance first, so it is the first thing they see (one tap on a phone) */}
+      {isOnlineStudent && <OnlineAttendanceCard />}
 
       {/* KPI Metrics Grid (100% Data-Driven) */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5">
@@ -241,8 +244,8 @@ export const StudentDashboard: React.FC = () => {
 
       <ClassRecordingsCard />
 
-      {/* Online students mark attendance with the QR code; everyone else gets the eSSL / classroom calendar */}
-      {isOnlineStudent ? <OnlineAttendanceCard /> : <AttendanceCalendar />}
+      {/* Everyone else gets the eSSL / classroom calendar (online students see their attendance card at the top) */}
+      {!isOnlineStudent && <AttendanceCalendar />}
     </div>
   );
 };

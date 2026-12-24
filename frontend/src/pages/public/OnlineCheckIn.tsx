@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import { AlertTriangle, CheckCircle2, GraduationCap } from 'lucide-react';
 import { api } from '../../services/api';
 
@@ -88,7 +88,10 @@ export const OnlineCheckIn: React.FC = () => {
                 <p className="text-lg font-extrabold text-emerald-800 dark:text-emerald-200">
                   {done && !done.already ? 'Attendance marked' : 'Already marked today'}
                 </p>
-                <p className="text-sm text-emerald-700 dark:text-emerald-300">You can close this page. Your dashboard shows you as present.</p>
+                <p className="text-sm text-emerald-700 dark:text-emerald-300">Your dashboard shows you as present.</p>
+                <Link to="/student/dashboard" className="mt-1 rounded-xl bg-emerald-600 px-4 py-2 text-sm font-bold text-white hover:bg-emerald-700">
+                  Back to my dashboard
+                </Link>
               </div>
             ) : (
               <form onSubmit={submit} className="space-y-4 border-t border-slate-100 dark:border-slate-800 pt-4">
