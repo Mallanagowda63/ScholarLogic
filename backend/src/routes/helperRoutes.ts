@@ -24,7 +24,8 @@ import { OfflineTest } from '../models/OfflineTest';
 import { Certificate } from '../models/Certificate';
 import { Application } from '../models/Application';
 import { Resume } from '../models/Resume';
-import '../models/Exam';
+import { Exam } from '../models/Exam';
+import { Job } from '../models/Job';
 import '../models/Course';
 import { openPassword, sealPassword } from '../utils/credentialVault';
 import { isPlaceholderEmail, effectiveBatchStatus } from '../services/trackingService';
@@ -38,6 +39,9 @@ import {
   howToFor,
   HOW_TO,
   looksLikeEmail,
+  looksLikeQuestion,
+  questionFrom,
+  QuestionId,
   nameScore,
   nameWords,
   phoneDigits,
@@ -184,6 +188,27 @@ router.get(
     if (!q) return res.json({ success: true, data: { q, how: '', students: [], batches: [], courses: [], staff: [], help: [] } });
 
     const all = await loadAll();
+    // A question ("how many did login yet") gets an answer instead of a name search
+    const ans = await answerQuestion(q, all);
+    if (ans || looksLikeQuestion(q)) {
+      const found = ans ? { how: '', students: [] as any[] } : findStudentsFor(all, q);
+      const a = ans || (found.students.length ? null : UNKNOWN_ANSWER);
+      const { students: _s, rows, ...rest } = (a || {}) as Answer;
+      return res.json({
+        success: true,
+        data: {
+          q,
+          how: found.how,
+          answer: a ? { ...rest, hasList: !!_s || !!rows?.length } : null,
+          students: await summaries(found.students.slice(0, 20)),
+          totalStudents: found.students.length,
+          batches: [],
+          courses: [],
+          staff: [],
+          help: howToFor(q),
+        },
+      });
+    }
     const found = findStudentsFor(all, q);
     const looksLikeId = !!sclrCodeFrom(q) || /\d{5,}/.test(q) || q.includes('@');
 
@@ -251,6 +276,272 @@ router.get(
 router.get('/how-to', (_req, res) => {
   res.json({ success: true, data: { topics: HOW_TO } });
 });
+
+// ------------------------------------------------------------------------------------------------
+// Questions about the LMS: "how many did login yet", "running batches", "full details of the LMS".
+// Fixed rules (helperText.questionFrom) answered from the database. Anything else: ScholarLogic only.
+// ------------------------------------------------------------------------------------------------
+
+interface AnswerRow {
+  title: string;
+  sub: string;
+  path?: string;
+}
+interface Answer {
+  id: QuestionId | 'UNKNOWN';
+  title: string;
+  text: string;
+  count: number | null;
+  lines?: string[];
+  link?: { path: string; label: string };
+  students?: any[]; // raw student docs; turned into cards only for the list
+  rows?: AnswerRow[];
+}
+
+const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+const fmtDay = (d?: Date | string | null) => (d ? new Date(d).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'Asia/Kolkata' }) : '');
+
+async function activeAllocationsByStudent() {
+  const allocs: any[] = await StudentBatchAllocation.find({ status: { $in: ACTIVE_ALLOCATION_STATUSES } }).select('studentId batchId').lean();
+  return allocs;
+}
+
+async function batchRows(filter: (status: string) => boolean) {
+  const [batches, seats] = await Promise.all([
+    Batch.find({}).select('batchCode subjectId trainerId timing mode capacity status startDate expectedEndDate').populate('subjectId', 'name').populate('trainerId', 'fullName').sort({ startDate: -1 }).lean(),
+    StudentBatchAllocation.aggregate([{ $match: { status: { $in: ACTIVE_ALLOCATION_STATUSES } } }, { $group: { _id: '$batchId', n: { $sum: 1 } } }]),
+  ]);
+  const taken = new Map(seats.map((x: any) => [String(x._id), x.n]));
+  return (batches as any[])
+    .map((b) => ({ b, st: effectiveBatchStatus(b) as string }))
+    .filter((x) => filter(x.st))
+    .map(({ b, st }) => ({
+      title: `${b.batchCode} · ${b.subjectId?.name || ''}`,
+      sub: `${b.timing} · ${String(b.mode).toLowerCase()} · ${b.trainerId?.fullName || 'no trainer'} · ${taken.get(String(b._id)) || 0}/${b.capacity} students · ${st.toLowerCase()} · from ${fmtDay(b.startDate)}`,
+      path: `/admin/batches/${b._id}`,
+    }));
+}
+
+async function presentTodayIds() {
+  const today = todayIST();
+  const [p, o] = await Promise.all([BiometricPunch.distinct('studentId', { localDate: today, studentId: { $ne: null } }), OnlineAttendance.distinct('studentId', { localDate: today })]);
+  return new Set([...p, ...o].map(String));
+}
+
+export async function answerQuestion(text: string, all: any[]): Promise<Answer | null> {
+  const qq = questionFrom(text);
+  if (!qq) return null;
+  const total = all.length;
+  const keyOf = (s: any) => loginStatus(s).key;
+  const pick = (id: QuestionId, title: string, students: any[], sentence: (n: number) => string, extra: Partial<Answer> = {}): Answer => ({ id, title, count: students.length, text: sentence(students.length), students, ...extra });
+  const statusIs = (st: string) => all.filter((s) => (s.enrollment?.status || 'ACTIVE') === st);
+
+  switch (qq.id) {
+    case 'LOGGED_IN': {
+      const used = all.filter((s) => keyOf(s) === 'USED');
+      return pick('LOGGED_IN', 'Students who have logged in', used, (n) => `${n} of ${total} students have logged in. ${total - n} have not logged in yet.`, {
+        lines: [`Logged in: ${n2(used.length)}`, `Login sent, not used yet: ${n2(all.filter((s) => keyOf(s) === 'SENT').length)}`, `Login never sent: ${n2(all.filter((s) => keyOf(s) === 'NEVER').length)}`, `Login switched off: ${n2(all.filter((s) => keyOf(s) === 'OFF').length)}`],
+      });
+    }
+    case 'NOT_LOGGED_IN': {
+      const not = all.filter((s) => ['NEVER', 'SENT'].includes(keyOf(s)));
+      const sent = not.filter((s) => keyOf(s) === 'SENT').length;
+      return pick('NOT_LOGGED_IN', 'Students who have not logged in yet', not, (n) => `${n} of ${total} students have not logged in yet. ${sent} of them were sent the login; ${n - sent} were never sent it.`, {
+        link: { path: '/admin/student-logins', label: 'Open Student Login & ID Card' },
+      });
+    }
+    case 'LOGIN_SENT_NOT_USED':
+      return pick('LOGIN_SENT_NOT_USED', 'Login sent, but not used yet', all.filter((s) => keyOf(s) === 'SENT'), (n) => `${plural(n, 'student')} got the login but have not logged in yet.`);
+    case 'LOGIN_NOT_SENT':
+      return pick('LOGIN_NOT_SENT', 'Login never sent', all.filter((s) => keyOf(s) === 'NEVER'), (n) => `${plural(n, 'student')} have never been sent their login and have not logged in.`, {
+        link: { path: '/admin/student-logins', label: 'Open Student Login & ID Card' },
+      });
+    case 'LOGIN_OFF':
+      return pick('LOGIN_OFF', 'Login switched off', all.filter((s) => keyOf(s) === 'OFF'), (n) => `${plural(n, 'student')} have their login switched off.`);
+    case 'ABSENT_TODAY': {
+      const absent = await absentToday();
+      return pick('ABSENT_TODAY', 'Absent today', absent, (n) => `${plural(n, 'student')} in a running batch have no eSSL punch or online check-in today (${todayIST()}).`);
+    }
+    case 'PRESENT_TODAY': {
+      const ids = await presentTodayIds();
+      return pick('PRESENT_TODAY', 'Present today', all.filter((s) => ids.has(String(s._id))), (n) => `${plural(n, 'student')} have an eSSL punch or online check-in today (${todayIST()}).`);
+    }
+    case 'NO_COURSE':
+      return pick('NO_COURSE', 'Students with no course', all.filter((s) => !s.enrollment?.courseId), (n) => `${plural(n, 'student')} have no course yet.`, { link: { path: '/admin/students?course=none', label: 'Open on Students page' } });
+    case 'NO_EMAIL':
+      return pick('NO_EMAIL', 'Students with no email', all.filter((s) => !realEmail(s.userId?.email)), (n) => `${plural(n, 'student')} have no email, so their login cannot be emailed.`);
+    case 'NO_PHONE':
+      return pick('NO_PHONE', 'Students with no phone', all.filter((s) => phoneDigits(s.phone).length < 10), (n) => `${plural(n, 'student')} have no proper phone number.`);
+    case 'NO_ID_CARD':
+      return pick('NO_ID_CARD', 'Students without an SCLR ID card', all.filter((s) => !isSclr(codeOf(s))), (n) => `${plural(n, 'student')} have no SCLR ID card code yet.`, { link: { path: '/admin/id-card-form', label: 'Open ID Card Form' } });
+    case 'NO_BATCH': {
+      const inBatch = new Set((await activeAllocationsByStudent()).map((a) => String(a.studentId)));
+      const list = all.filter((s) => !inBatch.has(String(s._id)) && ['ACTIVE', 'REJOINED'].includes(s.enrollment?.status || 'ACTIVE'));
+      return pick('NO_BATCH', 'Active students not in any batch', list, (n) => `${plural(n, 'active student')} are not in any batch right now.`, { link: { path: '/admin/next-allocations', label: 'Open Next Allocations' } });
+    }
+    case 'ON_HOLD':
+      return pick('ON_HOLD', 'On hold', statusIs('ON_HOLD'), (n) => `${plural(n, 'student')} are on hold.`, { link: { path: '/admin/students?status=ON_HOLD', label: 'Open on Students page' } });
+    case 'DROPPED':
+      return pick('DROPPED', 'Dropped', statusIs('DROPPED'), (n) => `${plural(n, 'student')} have dropped.`, { link: { path: '/admin/students?status=DROPPED', label: 'Open on Students page' } });
+    case 'REJOINED':
+      return pick('REJOINED', 'Rejoined', statusIs('REJOINED'), (n) => `${plural(n, 'student')} have rejoined.`);
+    case 'ACTIVE':
+      return pick('ACTIVE', 'Active students', statusIs('ACTIVE'), (n) => `${n} of ${total} students are active.`);
+    case 'ONLINE':
+      return pick('ONLINE', 'Online students', all.filter((s) => s.enrollment?.mode === 'ONLINE'), (n) => `${plural(n, 'student')} study online.`);
+    case 'OFFLINE':
+      return pick('OFFLINE', 'Offline (classroom) students', all.filter((s) => (s.enrollment?.mode || 'OFFLINE') === 'OFFLINE'), (n) => `${plural(n, 'student')} come to the classroom.`);
+    case 'TOTAL': {
+      const c = (st: string) => statusIs(st).length;
+      return pick('TOTAL', 'All students', all, (n) => `There are ${n} students in ScholarLogic.`, {
+        lines: [`Active: ${c('ACTIVE')}`, `Rejoined: ${c('REJOINED')}`, `On hold: ${c('ON_HOLD')}`, `Dropped: ${c('DROPPED')}`, `No course yet: ${all.filter((s) => !s.enrollment?.courseId).length}`],
+      });
+    }
+    case 'IN_COURSE_OR_BATCH': {
+      const arg = qq.arg || '';
+      const qc = squashCode(arg);
+      const batches: any[] = await Batch.find({}).select('batchCode').lean();
+      const batch = batches.find((b) => squashCode(b.batchCode) === qc) || (qc.length >= 3 ? batches.find((b) => squashCode(b.batchCode).includes(qc)) : null);
+      if (batch) {
+        const ids = new Set((await StudentBatchAllocation.find({ batchId: batch._id, status: { $in: ACTIVE_ALLOCATION_STATUSES } }).select('studentId').lean()).map((a: any) => String(a.studentId)));
+        return pick('IN_COURSE_OR_BATCH', `Students in batch ${batch.batchCode}`, all.filter((s) => ids.has(String(s._id))), (n) => `${plural(n, 'student')} are in batch ${batch.batchCode} now.`, { link: { path: `/admin/batches/${batch._id}`, label: `Open batch ${batch.batchCode}` } });
+      }
+      const courses: any[] = await TrackCourse.find({}).select('name code').lean();
+      const best = courses
+        .map((c) => ({ c, score: Math.min(textScore(arg, c.name), squashCode(c.code) === qc ? 0 : Infinity) }))
+        .filter((x) => x.score < Infinity)
+        .sort((a, b) => a.score - b.score)[0];
+      if (best) {
+        const list = all.filter((s) => String(s.enrollment?.courseId?._id || '') === String(best.c._id));
+        const c = (st: string) => list.filter((s) => (s.enrollment?.status || 'ACTIVE') === st).length;
+        return pick('IN_COURSE_OR_BATCH', `Students in ${best.c.name}`, list, (n) => `${plural(n, 'student')} are in ${best.c.name}.`, {
+          lines: [`Active: ${c('ACTIVE') + c('REJOINED')}`, `On hold: ${c('ON_HOLD')}`, `Dropped: ${c('DROPPED')}`],
+        });
+      }
+      return { id: 'IN_COURSE_OR_BATCH', title: 'Not found', count: null, text: `I could not find a course or batch called "${arg}". Try the batch code (like PY-B01) or the course name.` };
+    }
+    case 'REG_PENDING': {
+      const regs: any[] = await StudentRegistration.find({ verificationStatus: 'PENDING' }).select('fullName phone email submittedAt').sort({ submittedAt: -1 }).lean();
+      return { id: 'REG_PENDING', title: 'Registrations waiting for verify', count: regs.length, text: `${plural(regs.length, 'registration')} are waiting to be verified.`, rows: regs.map((r) => ({ title: r.fullName, sub: `${r.phone} · ${r.email} · sent ${fmtDay(r.submittedAt)}`, path: '/admin/registrations' })), link: { path: '/admin/registrations', label: 'Open New Registrations' } };
+    }
+    case 'ID_CARD_WAITING': {
+      const subs: any[] = await IdCardSubmission.find({ status: { $in: ['NEEDS_REVIEW', 'EMAIL_FAILED'] } }).select('name phone idCardCode form submittedAt status').sort({ submittedAt: -1 }).lean();
+      return { id: 'ID_CARD_WAITING', title: 'ID card forms waiting', count: subs.length, text: `${plural(subs.length, 'ID card form answer')} need a check.`, rows: subs.map((x) => ({ title: x.name || '(no name)', sub: `${x.form === 'NEW_STUDENT' ? 'New student' : 'Student info'} · ${x.phone} · card ${x.idCardCode || '—'} · ${String(x.status).replace(/_/g, ' ').toLowerCase()} · ${fmtDay(x.submittedAt)}`, path: '/admin/id-card-form' })), link: { path: '/admin/id-card-form', label: 'Open ID Card Form' } };
+    }
+    case 'COURSES': {
+      const courses: any[] = await TrackCourse.find({}).select('name code isActive subjects').sort({ name: 1 }).lean();
+      const count = (id: string) => all.filter((s) => String(s.enrollment?.courseId?._id || '') === id).length;
+      return { id: 'COURSES', title: 'Courses', count: courses.length, text: `ScholarLogic has ${plural(courses.length, 'course')}.`, rows: courses.map((c) => ({ title: `${c.name}${c.isActive === false ? ' (not active)' : ''}`, sub: `${c.code} · ${plural((c.subjects || []).length, 'subject')} · ${plural(count(String(c._id)), 'student')}`, path: '/admin/courses' })), link: { path: '/admin/courses', label: 'Open Courses' } };
+    }
+    case 'BATCHES_RUNNING': {
+      const rows = await batchRows((st) => ['RUNNING', 'DELAYED'].includes(st));
+      return { id: 'BATCHES_RUNNING', title: 'Running batches', count: rows.length, text: `${plural(rows.length, 'batch', 'batches')} are running now.`, rows, link: { path: '/admin/batches', label: 'Open Batches' } };
+    }
+    case 'BATCHES_UPCOMING': {
+      const rows = await batchRows((st) => st === 'UPCOMING');
+      return { id: 'BATCHES_UPCOMING', title: 'Upcoming batches', count: rows.length, text: `${plural(rows.length, 'batch', 'batches')} are starting soon.`, rows, link: { path: '/admin/batches', label: 'Open Batches' } };
+    }
+    case 'BATCHES': {
+      const rows = await batchRows(() => true);
+      return { id: 'BATCHES', title: 'All batches', count: rows.length, text: `There are ${plural(rows.length, 'batch', 'batches')} in total.`, rows, link: { path: '/admin/batches', label: 'Open Batches' } };
+    }
+    case 'TRAINERS': {
+      const [trainers, batches] = await Promise.all([User.find({ role: 'TRAINER' }).select('fullName email isActive').sort({ fullName: 1 }).lean(), Batch.find({}).select('trainerId status expectedEndDate').lean()]);
+      const running = (id: string) => (batches as any[]).filter((b) => String(b.trainerId || '') === id && ['RUNNING', 'DELAYED'].includes(effectiveBatchStatus(b))).length;
+      return { id: 'TRAINERS', title: 'Trainers', count: trainers.length, text: `There are ${plural(trainers.length, 'trainer')}.`, rows: (trainers as any[]).map((t) => ({ title: `${t.fullName}${t.isActive === false ? ' (access off)' : ''}`, sub: `${t.email} · ${plural(running(String(t._id)), 'running batch', 'running batches')}`, path: '/admin/trainers' })), link: { path: '/admin/trainers', label: 'Open Trainers' } };
+    }
+    case 'STAFF': {
+      const staff: any[] = await User.find({ role: { $in: ['ADMIN', 'SUPER_ADMIN', 'PLACEMENT_MANAGER'] } }).select('fullName email role isActive').sort({ fullName: 1 }).lean();
+      return { id: 'STAFF', title: 'Staff', count: staff.length, text: `There are ${plural(staff.length, 'staff account')} (admins and placement team).`, rows: staff.map((u) => ({ title: `${u.fullName}${u.isActive === false ? ' (access off)' : ''}`, sub: `${String(u.role).replace(/_/g, ' ').toLowerCase()} · ${u.email}`, path: '/admin/staff' })), link: { path: '/admin/staff', label: 'Open Staff Access' } };
+    }
+    case 'EXAMS': {
+      const [exams, attempts] = await Promise.all([
+        Exam.find({}).select('title status isPublished startTime').sort({ createdAt: -1 }).lean(),
+        ExamAttempt.aggregate([{ $match: { status: { $ne: 'IN_PROGRESS' } } }, { $group: { _id: '$examId', n: { $sum: 1 }, avg: { $avg: '$percentage' } } }]),
+      ]);
+      const by = new Map(attempts.map((a: any) => [String(a._id), a]));
+      return {
+        id: 'EXAMS',
+        title: 'Exams',
+        count: exams.length,
+        text: `There are ${plural(exams.length, 'exam')}.`,
+        rows: (exams as any[]).map((e) => {
+          const a: any = by.get(String(e._id));
+          return { title: e.title, sub: `${String(e.status).toLowerCase()}${e.isPublished === false ? ' · not published' : ''} · ${plural(a?.n || 0, 'attempt')}${a?.avg != null ? ` · average ${Math.round(a.avg)}%` : ''}`, path: '/admin/exams' };
+        }),
+        link: { path: '/admin/exams', label: 'Open Exams' },
+      };
+    }
+    case 'JOBS': {
+      const jobs: any[] = await Job.find({ status: 'OPEN' }).select('title location deadline companyId').populate('companyId', 'name').sort({ deadline: 1 }).lean();
+      return { id: 'JOBS', title: 'Open jobs', count: jobs.length, text: `${plural(jobs.length, 'job')} are open now.`, rows: jobs.map((j) => ({ title: `${j.title}${j.companyId?.name ? ` · ${j.companyId.name}` : ''}`, sub: `${j.location} · apply by ${fmtDay(j.deadline)}` })) };
+    }
+    case 'PLACED': {
+      const ids = new Set((await Application.find({ status: { $in: ['SELECTED', 'OFFERED', 'JOINED'] } }).select('studentId').lean()).map((a: any) => String(a.studentId)));
+      return pick('PLACED', 'Placed / selected students', all.filter((s) => ids.has(String(s._id))), (n) => `${plural(n, 'student')} have been selected, offered or joined a job.`);
+    }
+    case 'CERTIFICATES': {
+      const ids = new Set((await Certificate.find({}).select('studentId').lean()).map((c: any) => String(c.studentId)));
+      return pick('CERTIFICATES', 'Students with a certificate', all.filter((s) => ids.has(String(s._id))), (n) => `${plural(n, 'student')} have been given a certificate.`);
+    }
+    case 'OVERVIEW': {
+      const [courses, batches, trainers, regs, idCards, absent, essl, jobs, placed] = await Promise.all([
+        TrackCourse.countDocuments({ isActive: { $ne: false } }),
+        Batch.find({}).select('status expectedEndDate').lean(),
+        User.countDocuments({ role: 'TRAINER', isActive: { $ne: false } }),
+        StudentRegistration.countDocuments({ verificationStatus: 'PENDING' }),
+        IdCardSubmission.countDocuments({ status: { $in: ['NEEDS_REVIEW', 'EMAIL_FAILED'] } }),
+        absentToday(),
+        esslStatus(),
+        Job.countDocuments({ status: 'OPEN' }),
+        Application.distinct('studentId', { status: { $in: ['SELECTED', 'OFFERED', 'JOINED'] } }),
+      ]);
+      const bs = (batches as any[]).map((b) => effectiveBatchStatus(b) as string);
+      const c = (st: string) => statusIs(st).length;
+      const used = all.filter((s) => keyOf(s) === 'USED').length;
+      return {
+        id: 'OVERVIEW',
+        title: 'ScholarLogic today',
+        count: null,
+        text: `Here is the full picture for ${todayIST()}.`,
+        lines: [
+          `Students: ${total} (active ${c('ACTIVE') + c('REJOINED')}, on hold ${c('ON_HOLD')}, dropped ${c('DROPPED')})`,
+          `No course yet: ${all.filter((s) => !s.enrollment?.courseId).length}`,
+          `Logged in: ${used} · not logged in yet: ${all.filter((s) => ['NEVER', 'SENT'].includes(keyOf(s))).length}`,
+          `Courses: ${courses} · trainers: ${trainers}`,
+          `Batches: ${bs.filter((x) => ['RUNNING', 'DELAYED'].includes(x)).length} running, ${bs.filter((x) => x === 'UPCOMING').length} upcoming`,
+          `Absent today: ${absent.length}`,
+          `Waiting: ${regs} registrations, ${idCards} ID card forms`,
+          `Placement: ${jobs} open jobs, ${placed.length} students selected or placed`,
+          `eSSL last sync: ${essl.lastSyncAt ? new Date(essl.lastSyncAt).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' }) : 'never'}${essl.stale ? ' (more than a day ago!)' : ''}`,
+        ],
+        link: { path: '/admin/dashboard', label: 'Open Dashboard' },
+      };
+    }
+  }
+  return null;
+}
+const n2 = (n: number) => String(n);
+
+const UNKNOWN_ANSWER: Answer = {
+  id: 'UNKNOWN',
+  title: 'I can help with ScholarLogic only',
+  count: null,
+  text: 'I did not understand that question. I answer questions about ScholarLogic students, batches, courses, trainers, exams and placements. Try one of these:',
+  lines: ['how many did login yet', 'who has not logged in', 'how many absent today', 'who has no course', 'running batches', 'how many students in Cloud Computing', 'list trainers', 'full details of the LMS'],
+};
+
+/** The question's answer with its full list (student cards or rows) */
+router.get(
+  '/answer',
+  asyncHandler(async (req: AuthRequest, res: Response) => {
+    const q = String(req.query.q || '').trim().slice(0, 200);
+    const ans = await answerQuestion(q, await loadAll());
+    if (!ans) return res.json({ success: true, data: { answer: UNKNOWN_ANSWER } });
+    const { students, ...rest } = ans;
+    res.json({ success: true, data: { answer: { ...rest, hasList: !!students || !!rest.rows?.length }, students: students ? await summaries(students.slice(0, 500)) : [], rows: rest.rows || [] } });
+  })
+);
 
 // ------------------------------------------------------------------------------------------------
 // 2. Student "everything" card

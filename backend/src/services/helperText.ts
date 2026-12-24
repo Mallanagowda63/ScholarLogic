@@ -331,3 +331,103 @@ export function howToFor(query: string, limit = 3): HowTo[] {
     .sort((a, b) => b.score - a.score);
   return scored.slice(0, limit).map((x) => x.h);
 }
+
+// --------------------------------------------------------------------------------------------
+// Questions: "how many did login yet", "who has no course", "how many absent today"
+// Fixed patterns only. Each one is answered with a count and a list.
+// --------------------------------------------------------------------------------------------
+
+export type QuestionId =
+  | 'NOT_LOGGED_IN'
+  | 'LOGIN_SENT_NOT_USED'
+  | 'LOGIN_NOT_SENT'
+  | 'LOGGED_IN'
+  | 'LOGIN_OFF'
+  | 'ABSENT_TODAY'
+  | 'PRESENT_TODAY'
+  | 'NO_COURSE'
+  | 'NO_EMAIL'
+  | 'NO_PHONE'
+  | 'NO_ID_CARD'
+  | 'NO_BATCH'
+  | 'ON_HOLD'
+  | 'DROPPED'
+  | 'REJOINED'
+  | 'ACTIVE'
+  | 'ONLINE'
+  | 'OFFLINE'
+  | 'REG_PENDING'
+  | 'ID_CARD_WAITING'
+  | 'IN_COURSE_OR_BATCH'
+  | 'TOTAL'
+  | 'OVERVIEW'
+  | 'COURSES'
+  | 'BATCHES_RUNNING'
+  | 'BATCHES_UPCOMING'
+  | 'BATCHES'
+  | 'TRAINERS'
+  | 'STAFF'
+  | 'EXAMS'
+  | 'JOBS'
+  | 'PLACED'
+  | 'CERTIFICATES';
+
+const NOT = String.raw`(?:not|never|n't|did\s*n'?t|didnt|dont|don'?t|yet\s+to|haven'?t|havent|hasn'?t|without)`;
+const LOGIN = String.raw`(?:log\s*-?\s*(?:in|ged\s*in)|login|loged\s*in|sign(?:ed)?\s*-?\s*in)`;
+
+// Order matters: the first rule that fits wins ("not logged in" before "logged in")
+const QUESTION_RULES: { id: QuestionId; re: RegExp }[] = [
+  { id: 'OVERVIEW', re: /summary|overview|overall|full\s+details?|lms\s+(status|details?|report)|status\s+of\s+(the\s+)?(lms|institute|scholarlogic)|today'?s?\s+(report|summary)|how\s+is\s+(the\s+)?(lms|institute)/i },
+  { id: 'LOGIN_SENT_NOT_USED', re: new RegExp(`(sent|shared|got).{0,25}${LOGIN}.{0,25}${NOT}|${LOGIN}.{0,15}(sent|shared).{0,25}${NOT}.{0,10}(used|logged|login)`, 'i') },
+  { id: 'LOGIN_NOT_SENT', re: new RegExp(`${LOGIN}.{0,20}(not|never)\\s+(sent|shared|emailed)|${NOT}.{0,10}(got|received|get).{0,15}${LOGIN}`, 'i') },
+  { id: 'LOGIN_OFF', re: new RegExp(`${LOGIN}.{0,20}(off|blocked|disabled|switched\\s+off)|access.{0,10}(off|removed|blocked)`, 'i') },
+  { id: 'NOT_LOGGED_IN', re: new RegExp(`${NOT}.{0,20}${LOGIN}|${LOGIN}.{0,10}${NOT}`, 'i') },
+  { id: 'LOGGED_IN', re: new RegExp(`${LOGIN}`, 'i') },
+  { id: 'ABSENT_TODAY', re: /absent|not\s+(came|come|present)|didn'?t\s+come|missing\s+today|no\s+punch/i },
+  { id: 'PRESENT_TODAY', re: /present|came\s+today|punched|attended\s+today/i },
+  { id: 'NO_COURSE', re: /(no|without|not\s+have|don'?t\s+have|missing)\s+(a\s+)?course|course\s+(not\s+)?(missing|empty|not\s+(given|assigned|set))/i },
+  { id: 'NO_BATCH', re: /(no|without|not\s+in\s+(a|any)|not\s+have|missing)\s+(a\s+)?batch|batch\s+not\s+(given|assigned|allocated)/i },
+  { id: 'NO_EMAIL', re: /(no|without|missing|not\s+have)\s+(an?\s+)?(e-?mail|mail)/i },
+  { id: 'NO_PHONE', re: /(no|without|missing|not\s+have)\s+(a\s+)?(phone|mobile|number)/i },
+  { id: 'NO_ID_CARD', re: /(no|without|missing|not\s+(have|got))\s+(an?\s+)?(id\s*card|sclr)/i },
+  { id: 'REG_PENDING', re: /registration.{0,20}(pending|waiting|not\s+verified|to\s+verify)|(pending|waiting|unverified).{0,15}registration/i },
+  { id: 'ID_CARD_WAITING', re: /id\s*card.{0,20}(pending|waiting|form)|(pending|waiting).{0,15}id\s*card/i },
+  { id: 'BATCHES_RUNNING', re: /(running|ongoing|current|active|live)\s+batch|batch(es)?\s+(running|going\s+on|ongoing)/i },
+  { id: 'BATCHES_UPCOMING', re: /(upcoming|next|new|starting)\s+batch|batch(es)?\s+(starting|start\s+soon|upcoming)/i },
+  { id: 'BATCHES', re: /\bbatches\b|all\s+batch|batch\s+list/i },
+  { id: 'COURSES', re: /\bcourses\b|all\s+course|course\s+list|which\s+course/i },
+  { id: 'TRAINERS', re: /trainers?|faculty|teachers?|mentors?|instructors?/i },
+  { id: 'STAFF', re: /\bstaff\b|\badmins?\b|placement\s+(team|managers?)/i },
+  { id: 'PLACED', re: /\bplaced\b|placements?|selected|\boffers?\b|got\s+(a\s+)?job/i },
+  { id: 'JOBS', re: /\bjobs?\b|openings?|vacanc|\bdrives?\b|hiring/i },
+  { id: 'EXAMS', re: /\bexams?\b|\btests?\b|quiz/i },
+  { id: 'CERTIFICATES', re: /certificates?/i },
+  { id: 'ON_HOLD', re: /on\s*-?\s*hold|\bhold\b|\bpaused?\b/i },
+  { id: 'DROPPED', re: /dropp?ed|drop\s*out|discontinu|\bleft\b|\bquit\b/i },
+  { id: 'REJOINED', re: /re\s*-?\s*join/i },
+  { id: 'ONLINE', re: /\bonline\b/i },
+  { id: 'OFFLINE', re: /\boffline\b|class\s*room|in\s*-?\s*person/i },
+  { id: 'ACTIVE', re: /\bactive\b/i },
+];
+
+const QUESTION_START = /^\s*(how\s+many|how\s+much|count|number\s+of|total|who|whom|which|list|show|give|tell|get|find|any|all|students?\s+(who|with|without|not|that|in|on))\b/i;
+
+/** The fixed question this text asks, or null when it is not a question we know */
+export function questionFrom(raw: string): { id: QuestionId; arg?: string } | null {
+  const q = String(raw || '').trim();
+  if (!q) return null;
+  const asked = QUESTION_START.test(q) || q.includes('?');
+  const rule = QUESTION_RULES.find((r) => r.re.test(q));
+  // Short LMS phrases ("running batches", "open jobs") count too; short student phrases ("send login") stay a search
+  const lmsTopic: QuestionId[] = ['OVERVIEW', 'BATCHES_RUNNING', 'BATCHES_UPCOMING', 'BATCHES', 'COURSES', 'TRAINERS', 'STAFF', 'EXAMS', 'JOBS', 'PLACED', 'CERTIFICATES', 'REG_PENDING', 'ID_CARD_WAITING'];
+  if (rule && (asked || q.split(/\s+/).length >= 3 || (lmsTopic.includes(rule.id) && q.split(/\s+/).length >= 2))) return { id: rule.id };
+  if (!asked) return null;
+  // "how many students in cloud computing" / "how many in batch PY-B01"
+  const m = /\b(?:in|of|for|doing|joined|under|from)\s+(?:the\s+)?(?:batch\s+|course\s+)?([a-z0-9][a-z0-9 .+#&\-]{1,60}?)\s*(?:course|batch)?\s*\??\s*$/i.exec(q);
+  if (m && !/^(total|all|today|now|students?)$/i.test(m[1].trim())) return { id: 'IN_COURSE_OR_BATCH', arg: m[1].trim() };
+  if (/\bstudents?\b|\btotal\b/i.test(q)) return { id: 'TOTAL' };
+  return null;
+}
+
+/** Reads like a question ("how many…", "who…", "…?") rather than a name or code */
+export const looksLikeQuestion = (raw: string) => QUESTION_START.test(String(raw || '').trim()) || /\?\s*$/.test(String(raw || '')) || /^\s*(what|when|where|why|is|are|can|do|does|did)\b/i.test(String(raw || ''));

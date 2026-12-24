@@ -27,18 +27,65 @@ import {
   MinusCircle,
   Shuffle,
   Activity,
+  Sparkles,
+  MessageCircle,
+  Clock,
 } from 'lucide-react';
 import { api } from '../../services/api';
+import { useAuth } from '../../context/AuthContext';
 import { CodeBadge, HelperResults, HelperSearchResult, HelperStudent, StudentPhoto, StudentRow, STATUS_TEXT, searchHelper } from '../../components/HelperSearchBox';
 
 // ------------------------------------------------------------------------------------------------
 // Shared bits: big buttons, the "Are you sure?" box, a message bar
 // ------------------------------------------------------------------------------------------------
 
-const BTN = 'inline-flex items-center justify-center gap-2 rounded-xl px-4 py-3 text-base font-semibold transition disabled:opacity-50';
-const BTN_MAIN = `${BTN} bg-brand-600 text-white hover:bg-brand-700`;
-const BTN_SOFT = `${BTN} border-2 border-slate-300 bg-white text-slate-800 hover:border-brand-400 hover:bg-brand-50 dark:border-slate-600 dark:bg-slate-900 dark:text-slate-100 dark:hover:bg-slate-800`;
-const INPUT = 'w-full rounded-xl border-2 border-slate-300 bg-white px-4 py-3 text-lg outline-none focus:border-brand-500 dark:border-slate-600 dark:bg-slate-900';
+const BTN = 'inline-flex items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-sm font-semibold transition disabled:cursor-not-allowed disabled:opacity-50';
+const BTN_MAIN = `${BTN} bg-brand-600 text-white shadow-sm hover:bg-brand-700`;
+const BTN_SOFT = `${BTN} border border-slate-200 bg-white text-slate-700 shadow-sm hover:border-brand-300 hover:bg-brand-50 hover:text-brand-700 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800`;
+const INPUT = 'w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-base outline-none transition focus:border-brand-500 focus:ring-4 focus:ring-brand-100 dark:border-slate-600 dark:bg-slate-900 dark:focus:ring-brand-900/40';
+const CARD = 'rounded-2xl border border-slate-200 bg-white shadow-sm dark:border-slate-800 dark:bg-slate-900';
+
+// Colour for each quick action tile
+const TONES: Record<string, string> = {
+  brand: 'bg-brand-50 text-brand-600 dark:bg-brand-950/50 dark:text-brand-300',
+  green: 'bg-emerald-50 text-emerald-600 dark:bg-emerald-950/40 dark:text-emerald-300',
+  amber: 'bg-amber-50 text-amber-600 dark:bg-amber-950/40 dark:text-amber-300',
+  violet: 'bg-violet-50 text-violet-600 dark:bg-violet-950/40 dark:text-violet-300',
+  rose: 'bg-rose-50 text-rose-600 dark:bg-rose-950/40 dark:text-rose-300',
+  sky: 'bg-sky-50 text-sky-600 dark:bg-sky-950/40 dark:text-sky-300',
+  slate: 'bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300',
+};
+
+/** A quick action: coloured icon, a name and one line saying what it does */
+const ActionTile: React.FC<{ icon: React.ElementType; label: string; hint: string; tone: string; onClick?: () => void; to?: string; disabled?: boolean; primary?: boolean }> = ({ icon: Icon, label, hint, tone, onClick, to, disabled, primary }) => {
+  const cls = `group flex w-full items-center gap-3 rounded-2xl border p-3.5 text-left shadow-sm transition hover:-translate-y-0.5 hover:shadow-md disabled:pointer-events-none disabled:opacity-50 ${
+    primary ? 'border-brand-600 bg-brand-600 text-white' : 'border-slate-200 bg-white hover:border-brand-300 dark:border-slate-800 dark:bg-slate-900'
+  }`;
+  const inner = (
+    <>
+      <span className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl ${primary ? 'bg-white/20 text-white' : TONES[tone]}`}>
+        <Icon className="h-5 w-5" />
+      </span>
+      <span className="min-w-0">
+        <span className={`block text-sm font-semibold ${primary ? '' : 'text-slate-800 dark:text-slate-100'}`}>{label}</span>
+        <span className={`block truncate text-xs ${primary ? 'text-white/80' : 'text-slate-500'}`}>{hint}</span>
+      </span>
+    </>
+  );
+  return to ? (
+    <Link to={to} className={cls}>
+      {inner}
+    </Link>
+  ) : (
+    <button type="button" className={cls} onClick={onClick} disabled={disabled}>
+      {inner}
+    </button>
+  );
+};
+
+const Chip: React.FC<{ children: React.ReactNode; cls?: string }> = ({ children, cls = 'bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-200' }) => (
+  <span className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-xs font-semibold ${cls}`}>{children}</span>
+);
 
 const when = (d?: string | null) => (d ? new Date(d).toLocaleString('en-IN', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : '');
 const day = (d?: string | null) => (d ? new Date(d).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' }) : '');
@@ -80,14 +127,14 @@ const ActionDialog: React.FC<{ action: HelperAction; onClose: () => void; onDone
   return (
     <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/50 p-3 sm:items-center" onClick={onClose}>
       <div className="w-full max-w-lg rounded-2xl bg-white p-5 shadow-2xl dark:bg-slate-900" onClick={(e) => e.stopPropagation()}>
-        <h3 className="mb-4 text-2xl font-bold">{action.title}</h3>
+        <h3 className="mb-4 text-xl font-bold">{action.title}</h3>
         {error && <p className="mb-4 rounded-xl bg-red-50 p-3 text-base font-semibold text-red-800 dark:bg-red-950/50 dark:text-red-300">{error}</p>}
         {step === 'FILL' ? (
           <>
             <div className="space-y-4">
               {(action.fields || []).map((f) => (
                 <label key={f.key} className="block">
-                  <span className="mb-1 block text-base font-semibold">{f.label}</span>
+                  <span className="mb-1.5 block text-sm font-semibold text-slate-700 dark:text-slate-200">{f.label}</span>
                   {f.type === 'select' ? (
                     <select className={INPUT} value={values[f.key]} onChange={(e) => setValues({ ...values, [f.key]: e.target.value })}>
                       <option value="">Choose…</option>
@@ -116,8 +163,8 @@ const ActionDialog: React.FC<{ action: HelperAction; onClose: () => void; onDone
           </>
         ) : (
           <>
-            <div className="flex gap-3 rounded-xl bg-amber-50 p-4 text-lg text-amber-950 dark:bg-amber-950/40 dark:text-amber-100">
-              <AlertTriangle className="mt-1 h-6 w-6 shrink-0" />
+            <div className="flex gap-3 rounded-xl bg-amber-50 p-4 text-base text-amber-950 dark:bg-amber-950/40 dark:text-amber-100">
+              <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0" />
               <div>
                 <p className="font-bold">Are you sure?</p>
                 <p>{action.confirm(values)}</p>
@@ -141,32 +188,34 @@ const ActionDialog: React.FC<{ action: HelperAction; onClose: () => void; onDone
 
 const Notice: React.FC<{ msg: { ok: boolean; text: string } | null; onClose: () => void }> = ({ msg, onClose }) =>
   msg ? (
-    <div className={`mb-4 flex items-start gap-3 rounded-2xl p-4 text-lg ${msg.ok ? 'bg-emerald-50 text-emerald-900 dark:bg-emerald-950/40 dark:text-emerald-200' : 'bg-red-50 text-red-900 dark:bg-red-950/40 dark:text-red-200'}`}>
-      {msg.ok ? <CheckCircle2 className="mt-0.5 h-6 w-6 shrink-0" /> : <XCircle className="mt-0.5 h-6 w-6 shrink-0" />}
+    <div className={`flex items-start gap-3 rounded-2xl border p-4 text-sm font-medium ${msg.ok ? 'border-emerald-200 bg-emerald-50 text-emerald-900 dark:border-emerald-900 dark:bg-emerald-950/40 dark:text-emerald-200' : 'border-red-200 bg-red-50 text-red-900 dark:border-red-900 dark:bg-red-950/40 dark:text-red-200'}`}>
+      {msg.ok ? <CheckCircle2 className="h-5 w-5 shrink-0" /> : <XCircle className="h-5 w-5 shrink-0" />}
       <p className="flex-1">{msg.text}</p>
-      <button type="button" onClick={onClose} className="text-base font-semibold underline">
+      <button type="button" onClick={onClose} className="text-sm font-semibold underline">
         OK
       </button>
     </div>
   ) : null;
 
 const Box: React.FC<{ id?: string; icon: React.ElementType; title: string; children: React.ReactNode; actions?: React.ReactNode }> = ({ id, icon: Icon, title, children, actions }) => (
-  <section id={id} className="scroll-mt-24 rounded-2xl border border-slate-200 bg-white p-5 dark:border-slate-700 dark:bg-slate-900">
+  <section id={id} className={`scroll-mt-24 ${CARD} p-5`}>
     <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-      <h2 className="flex items-center gap-2 text-xl font-bold">
-        <Icon className="h-6 w-6 text-brand-600" />
+      <h2 className="flex items-center gap-2.5 text-base font-bold text-slate-900 dark:text-white">
+        <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-brand-50 text-brand-600 dark:bg-brand-950/50 dark:text-brand-300">
+          <Icon className="h-4 w-4" />
+        </span>
         {title}
       </h2>
       {actions && <div className="flex flex-wrap gap-2">{actions}</div>}
     </div>
-    <div className="text-base">{children}</div>
+    <div className="text-sm">{children}</div>
   </section>
 );
 
 const Row: React.FC<{ label: string; children: React.ReactNode }> = ({ label, children }) => (
-  <div className="flex flex-wrap gap-x-3 border-b border-slate-100 py-2 last:border-0 dark:border-slate-800">
-    <span className="w-40 shrink-0 text-slate-500">{label}</span>
-    <span className="min-w-0 flex-1 break-words font-medium">{children || <span className="text-slate-400">—</span>}</span>
+  <div className="flex flex-wrap gap-x-3 border-b border-slate-100 py-2.5 last:border-0 dark:border-slate-800">
+    <span className="w-36 shrink-0 text-slate-500">{label}</span>
+    <span className="min-w-0 flex-1 break-words font-medium text-slate-800 dark:text-slate-100">{children || <span className="text-slate-400">—</span>}</span>
   </div>
 );
 
@@ -178,6 +227,25 @@ interface Options {
   courses: { _id: string; name: string; code: string }[];
   batches: { _id: string; batchCode: string; subject: string; subjectId: string; trainer: string; timing: string; mode: string; status: string; seatsLeft: number }[];
 }
+
+// The last students opened here, kept on this computer, so the admin can go back to them in one click
+const RECENT_KEY = 'scholar_assistant_recent';
+const readRecent = (): HelperStudent[] => {
+  try {
+    return JSON.parse(localStorage.getItem(RECENT_KEY) || '[]');
+  } catch {
+    return [];
+  }
+};
+const rememberStudent = (s: HelperStudent) => {
+  const list = [s, ...readRecent().filter((x) => x._id !== s._id)].slice(0, 8);
+  localStorage.setItem(RECENT_KEY, JSON.stringify(list));
+};
+const waLink = (phone: string) => {
+  const d = String(phone || '').replace(/\D/g, '');
+  const ten = d.length > 10 ? d.slice(-10) : d;
+  return ten.length === 10 ? `https://wa.me/91${ten}` : '';
+};
 
 let optionsCache: Promise<Options> | null = null;
 const loadOptions = () => (optionsCache ||= api.get('/admin/helper/options').then((r: any) => r.data as Options).catch((e) => ((optionsCache = null), Promise.reject(e))));
@@ -195,7 +263,10 @@ export const AdminHelperStudent: React.FC = () => {
     if (!id) return;
     api
       .get(`/admin/helper/students/${id}`)
-      .then((r: any) => setD(r.data))
+      .then((r: any) => {
+        setD(r.data);
+        if (r.data?.student) rememberStudent(r.data.student);
+      })
       .catch((e) => setError(e.message));
     api
       .get(`/admin/helper/history?studentId=${id}`)
@@ -342,54 +413,76 @@ export const AdminHelperStudent: React.FC = () => {
 
   return (
     <div className="space-y-5 pb-10">
-      <Link to="/admin/helper" className="inline-flex items-center gap-2 text-base font-semibold text-brand-700 dark:text-brand-300">
-        <ArrowLeft className="h-5 w-5" /> Back to Helper
+      <Link to="/admin/helper" className="inline-flex items-center gap-1.5 text-sm font-semibold text-slate-500 hover:text-brand-700 dark:text-slate-400">
+        <ArrowLeft className="h-4 w-4" /> Back to Scholar Assistant
       </Link>
       <Notice msg={msg} onClose={() => setMsg(null)} />
 
       {/* Header */}
-      <div className="flex flex-col gap-4 rounded-2xl border border-slate-200 bg-white p-5 sm:flex-row dark:border-slate-700 dark:bg-slate-900">
-        <StudentPhoto s={s} size="h-28 w-24" />
-        <div className="min-w-0 flex-1">
-          <div className="flex flex-wrap items-center gap-2">
-            <CodeBadge code={s.code} big />
-            <span className={`rounded-full px-3 py-1 text-base font-semibold ${st.cls}`}>{st.text}</span>
+      <div className={`overflow-hidden ${CARD}`}>
+        <div className="h-20 bg-gradient-to-r from-brand-600 via-brand-500 to-indigo-500" />
+        <div className="flex flex-col gap-4 px-5 pb-5 sm:flex-row sm:items-end">
+          <div className="-mt-10 rounded-2xl bg-white p-1 shadow-md dark:bg-slate-900">
+            <StudentPhoto s={s} size="h-24 w-24" />
           </div>
-          <h1 className="mt-2 text-3xl font-bold">{s.fullName}</h1>
-          <p className="mt-1 text-lg text-slate-600 dark:text-slate-300">
-            {s.course || <b className="text-amber-700">No course yet</b>}
-            {activeBatches.length > 0 && ` · Batch ${activeBatches.map((b: any) => b.batchCode).join(', ')}`}
-          </p>
-          <p className="text-lg font-semibold">{d.login.status.text}</p>
+          <div className="min-w-0 flex-1">
+            <div className="flex flex-wrap items-center gap-2">
+              <h1 className="text-2xl font-bold text-slate-900 dark:text-white">{s.fullName}</h1>
+              <CodeBadge code={s.code} />
+              <Chip cls={st.cls}>{st.text}</Chip>
+            </div>
+            <div className="mt-2 flex flex-wrap gap-2">
+              <Chip cls={s.course ? undefined : 'bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-300'}>
+                <BookOpen className="h-3.5 w-3.5" /> {s.course || 'No course yet'}
+              </Chip>
+              {activeBatches.length > 0 && (
+                <Chip>
+                  <Layers className="h-3.5 w-3.5" /> {activeBatches.map((b: any) => b.batchCode).join(', ')}
+                </Chip>
+              )}
+              <Chip cls={d.login.status.key === 'USED' ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-900/40 dark:text-emerald-300' : d.login.status.key === 'SENT' ? 'bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-300' : undefined}>
+                <Mail className="h-3.5 w-3.5" /> {d.login.status.text}
+              </Chip>
+            </div>
+          </div>
+          <div className="space-y-1 text-sm text-slate-600 sm:text-right dark:text-slate-300">
+            {s.phone && (
+              <p className="flex items-center gap-1.5 sm:justify-end">
+                <Phone className="h-4 w-4 text-slate-400" /> {s.phone}
+              </p>
+            )}
+            {s.phone && (
+              <div className="flex gap-2 pb-1 sm:justify-end">
+                {waLink(s.phone) && (
+                  <a href={waLink(s.phone)} target="_blank" rel="noopener" className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700">
+                    <MessageCircle className="h-4 w-4" /> WhatsApp
+                  </a>
+                )}
+                <a href={`tel:${s.phone.replace(/\s/g, '')}`} className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:border-brand-300 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200">
+                  <Phone className="h-4 w-4" /> Call
+                </a>
+              </div>
+            )}
+            <p className="flex items-center gap-1.5 sm:justify-end">
+              <AtSign className="h-4 w-4 text-slate-400" /> {s.email || <span className="font-semibold text-red-600">No email</span>}
+            </p>
+          </div>
         </div>
       </div>
 
-      {/* Quick buttons */}
-      <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">
-        <button type="button" className={BTN_MAIN} onClick={sendLogin}>
-          <Mail className="h-5 w-5" /> {d.login.loginSharedAt ? 'Resend login email' : 'Send login email'}
-        </button>
-        <button type="button" className={BTN_SOFT} onClick={changePhone}>
-          <Phone className="h-5 w-5" /> Change phone
-        </button>
-        <button type="button" className={BTN_SOFT} onClick={changeEmail}>
-          <AtSign className="h-5 w-5" /> Change email
-        </button>
-        <button type="button" className={BTN_SOFT} onClick={changeCourse} disabled={!opts}>
-          <BookOpen className="h-5 w-5" /> Change course
-        </button>
-        <button type="button" className={BTN_SOFT} onClick={changeStatus}>
-          <Activity className="h-5 w-5" /> Change status
-        </button>
-        <button type="button" className={BTN_SOFT} onClick={addBatch} disabled={!opts}>
-          <PlusCircle className="h-5 w-5" /> Add to batch
-        </button>
-        <Link to="/admin/attendance" className={BTN_SOFT}>
-          <CalendarCheck className="h-5 w-5" /> Open attendance
-        </Link>
-        <Link to="/admin/exams" className={BTN_SOFT}>
-          <FileCheck className="h-5 w-5" /> Open exams
-        </Link>
+      {/* Quick actions */}
+      <div>
+        <p className="mb-2 text-xs font-bold uppercase tracking-wider text-slate-400">Quick actions</p>
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+          <ActionTile primary icon={Mail} tone="brand" label={d.login.loginSharedAt ? 'Resend login email' : 'Send login email'} hint={`Login ID ${d.login.loginId}`} onClick={sendLogin} />
+          <ActionTile icon={Activity} tone="violet" label="Change status" hint={`Now: ${st.text}`} onClick={changeStatus} />
+          <ActionTile icon={Phone} tone="green" label="Change phone" hint={s.phone || 'No phone'} onClick={changePhone} />
+          <ActionTile icon={AtSign} tone="sky" label="Change email" hint={s.email || 'No email'} onClick={changeEmail} />
+          <ActionTile icon={BookOpen} tone="amber" label="Change course" hint={s.course || 'No course yet'} onClick={changeCourse} disabled={!opts} />
+          <ActionTile icon={PlusCircle} tone="brand" label="Add to batch" hint={activeBatches.length ? `In ${activeBatches.length} batch${activeBatches.length > 1 ? 'es' : ''}` : 'Not in a batch'} onClick={addBatch} disabled={!opts} />
+          <ActionTile icon={CalendarCheck} tone="rose" label="Open attendance" hint={d.attendance.presentToday ? 'Present today' : 'No punch today yet'} to="/admin/attendance" />
+          <ActionTile icon={FileCheck} tone="slate" label="Open exams" hint={`${d.exams.length} exam${d.exams.length === 1 ? '' : 's'}`} to="/admin/exams" />
+        </div>
       </div>
 
       <div className="grid gap-5 lg:grid-cols-2">
@@ -426,7 +519,7 @@ export const AdminHelperStudent: React.FC = () => {
           {activeBatches.length === 0 && <p className="py-2 text-slate-500">Not in any batch right now.</p>}
           {activeBatches.map((a: any) => (
             <div key={a._id} className="my-2 rounded-xl border border-slate-200 p-3 dark:border-slate-700">
-              <p className="text-lg font-bold">
+              <p className="text-base font-bold">
                 <span className="font-mono">{a.batchCode}</span> · {a.subject}
               </p>
               <p className="text-slate-600 dark:text-slate-300">
@@ -540,7 +633,7 @@ export const AdminHelperStudent: React.FC = () => {
           <Row label="Resumes">{d.resumes.length ? d.resumes.map((r: any) => `${r.title}${r.isDefault ? ' (main)' : ''}`).join(', ') : 'None'}</Row>
         </Box>
 
-        <Box icon={History} title="Changes made from the Helper">
+        <Box icon={History} title="Changes made from Scholar Assistant">
           {logs.length === 0 && <p className="text-slate-500">None yet.</p>}
           {logs.slice(0, 15).map((l) => (
             <LogLine key={l._id} l={l} />
@@ -590,7 +683,7 @@ const HistoryTab: React.FC = () => {
   }, []);
   if (!logs) return <Loader2 className="mx-auto h-8 w-8 animate-spin" />;
   return (
-    <Box icon={History} title="Every change made from the Helper">
+    <Box icon={History} title="Every change made from Scholar Assistant">
       {logs.length === 0 && <p className="text-slate-500">No changes yet.</p>}
       {logs.map((l) => (
         <LogLine key={l._id} l={l} showStudent />
@@ -654,13 +747,13 @@ const PasteTab: React.FC = () => {
               </Row>
             ))}
             {res.facts.intents.length > 0 && (
-              <p className="mt-3 text-lg">
+              <p className="mt-3 text-base">
                 The message is about: <b>{res.facts.intents.map((i: any) => i.label).join(', ')}</b>
               </p>
             )}
           </Box>
           {res.needsPick && (
-            <p className="rounded-2xl bg-amber-50 p-4 text-lg font-semibold text-amber-900 dark:bg-amber-950/40 dark:text-amber-200">
+            <p className="rounded-2xl bg-amber-50 p-4 text-base font-semibold text-amber-900 dark:bg-amber-950/40 dark:text-amber-200">
               More than one student matches. Check the SCLR code and phone, then pick the right one. Nothing is chosen for you.
             </p>
           )}
@@ -741,13 +834,15 @@ const TodayTab: React.FC = () => {
   if (!t) return <Loader2 className="mx-auto h-8 w-8 animate-spin" />;
   if (t.error) return <Notice msg={{ ok: false, text: "Could not load today's work" }} onClose={() => {}} />;
 
-  const tiles: { label: string; count: number | string; hint: string; button: string; onClick: () => void; red?: boolean }[] = [
-    { label: 'Registrations waiting for verify', count: t.pendingRegistrations, hint: 'New registration forms to check', button: 'Open registrations', onClick: () => navigate('/admin/registrations') },
-    { label: 'ID card forms waiting', count: t.idCardWaiting, hint: 'Answers that need a check', button: 'Open ID card forms', onClick: () => navigate('/admin/id-card-form') },
-    { label: 'Students with no course', count: t.noCourse, hint: 'Give them a course', button: 'Open the list', onClick: () => navigate('/admin/students?course=none') },
-    { label: 'Possible duplicate students', count: t.duplicates, hint: 'Same name, phone or email', button: 'Show them', onClick: () => show('DUP') },
-    { label: 'Students absent today', count: t.absentToday, hint: t.sunday ? 'Today is Sunday' : 'In a running batch, no punch or check-in yet', button: 'Show them', onClick: () => show('ABSENT') },
+  const tiles: { label: string; count: number | string; hint: string; button: string; onClick: () => void; red?: boolean; icon: React.ElementType; tone: string }[] = [
+    { icon: UserCheck, tone: 'brand', label: 'Registrations waiting for verify', count: t.pendingRegistrations, hint: 'New registration forms to check', button: 'Open registrations', onClick: () => navigate('/admin/registrations') },
+    { icon: IdCard, tone: 'violet', label: 'ID card forms waiting', count: t.idCardWaiting, hint: 'Answers that need a check', button: 'Open ID card forms', onClick: () => navigate('/admin/id-card-form') },
+    { icon: BookOpen, tone: 'amber', label: 'Students with no course', count: t.noCourse, hint: 'Give them a course', button: 'Open the list', onClick: () => navigate('/admin/students?course=none') },
+    { icon: Search, tone: 'sky', label: 'Possible duplicate students', count: t.duplicates, hint: 'Same name, phone or email', button: 'Show them', onClick: () => show('DUP') },
+    { icon: CalendarCheck, tone: 'rose', label: 'Students absent today', count: t.absentToday, hint: t.sunday ? 'Today is Sunday' : 'In a running batch, no punch or check-in yet', button: 'Show them', onClick: () => show('ABSENT') },
     {
+      icon: Activity,
+      tone: 'green',
       label: 'eSSL sync',
       count: t.essl.lastSyncAt ? when(t.essl.lastSyncAt) : 'Never',
       hint: t.essl.stale ? 'No sync for over a day. Check the office laptop helper.' : 'Syncing fine',
@@ -761,14 +856,24 @@ const TodayTab: React.FC = () => {
     <div className="space-y-5">
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
         {tiles.map((x) => (
-          <div key={x.label} className={`flex flex-col rounded-2xl border-2 p-5 ${x.red ? 'border-red-400 bg-red-50 dark:border-red-700 dark:bg-red-950/40' : 'border-slate-200 bg-white dark:border-slate-700 dark:bg-slate-900'}`}>
-            <p className="text-lg font-semibold">{x.label}</p>
-            <p className={`my-2 font-bold ${typeof x.count === 'number' ? 'text-5xl' : 'text-2xl'} ${x.red ? 'text-red-700 dark:text-red-300' : ''}`}>{x.count}</p>
-            <p className="mb-3 flex-1 text-base text-slate-600 dark:text-slate-300">{x.hint}</p>
-            <button type="button" className={BTN_SOFT} onClick={x.onClick}>
-              {x.button}
-            </button>
-          </div>
+          <button
+            key={x.label}
+            type="button"
+            onClick={x.onClick}
+            className={`group flex flex-col rounded-2xl border p-5 text-left shadow-sm transition hover:-translate-y-0.5 hover:shadow-md ${
+              x.red ? 'border-red-300 bg-red-50 dark:border-red-800 dark:bg-red-950/40' : 'border-slate-200 bg-white hover:border-brand-300 dark:border-slate-800 dark:bg-slate-900'
+            }`}
+          >
+            <div className="flex items-start justify-between gap-3">
+              <p className="text-sm font-semibold text-slate-600 dark:text-slate-300">{x.label}</p>
+              <span className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl ${x.red ? 'bg-red-100 text-red-600' : TONES[x.tone]}`}>
+                <x.icon className="h-5 w-5" />
+              </span>
+            </div>
+            <p className={`mt-1 font-bold text-slate-900 dark:text-white ${typeof x.count === 'number' ? 'text-4xl' : 'text-xl'} ${x.red ? '!text-red-700 dark:!text-red-300' : ''}`}>{x.count}</p>
+            <p className="mt-1 flex-1 text-xs text-slate-500">{x.hint}</p>
+            <span className="mt-3 text-sm font-semibold text-brand-700 group-hover:underline dark:text-brand-300">{x.button} →</span>
+          </button>
         ))}
       </div>
       {loadingList && <Loader2 className="mx-auto h-8 w-8 animate-spin" />}
@@ -826,9 +931,9 @@ const HelpTab: React.FC<{ topic?: string }> = ({ topic }) => {
       <input className={INPUT} value={q} onChange={(e) => setQ(e.target.value)} placeholder="What do you want to do? e.g. change batch" />
       <div className="grid gap-4 md:grid-cols-2">
         {shown.map((t) => (
-          <div key={t.id} id={`help-${t.id}`} className={`scroll-mt-24 rounded-2xl border-2 bg-white p-5 dark:bg-slate-900 ${t.id === topic ? 'border-brand-500' : 'border-slate-200 dark:border-slate-700'}`}>
-            <h3 className="mb-2 text-xl font-bold">{t.title}</h3>
-            <ol className="mb-4 list-decimal space-y-1 pl-6 text-lg">
+          <div key={t.id} id={`help-${t.id}`} className={`scroll-mt-24 rounded-2xl border bg-white p-5 shadow-sm dark:bg-slate-900 ${t.id === topic ? 'border-brand-500 ring-4 ring-brand-100 dark:ring-brand-900/40' : 'border-slate-200 dark:border-slate-800'}`}>
+            <h3 className="mb-2 text-base font-bold">{t.title}</h3>
+            <ol className="mb-4 list-decimal space-y-1.5 pl-5 text-sm text-slate-700 dark:text-slate-300">
               {t.steps.map((s: string, i: number) => (
                 <li key={i}>{s}</li>
               ))}
@@ -846,6 +951,24 @@ const HelpTab: React.FC<{ topic?: string }> = ({ topic }) => {
 // ------------------------------------------------------------------------------------------------
 // Find
 // ------------------------------------------------------------------------------------------------
+
+const RecentStudents: React.FC = () => {
+  const navigate = useNavigate();
+  const recent = readRecent();
+  if (!recent.length) return null;
+  return (
+    <div>
+      <p className="mb-2 flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-slate-400">
+        <Clock className="h-4 w-4" /> Recently opened
+      </p>
+      <div className="grid gap-2 md:grid-cols-2">
+        {recent.map((s) => (
+          <StudentRow key={s._id} s={s} onOpen={() => navigate(`/admin/helper/student/${s._id}`)} />
+        ))}
+      </div>
+    </div>
+  );
+};
 
 const FindTab: React.FC<{ q: string; setQ: (q: string) => void }> = ({ q, setQ }) => {
   const [text, setText] = useState(q);
@@ -874,9 +997,19 @@ const FindTab: React.FC<{ q: string; setQ: (q: string) => void }> = ({ q, setQ }
           {busy ? <Loader2 className="h-5 w-5 animate-spin" /> : <Search className="h-5 w-5" />} Find
         </button>
       </form>
+      {!q && <RecentStudents />}
       {!q && (
-        <div className="rounded-2xl bg-white p-5 text-lg text-slate-700 dark:bg-slate-900 dark:text-slate-300">
-          <p className="mb-2 font-bold">You can type any of these:</p>
+        <div className={`${CARD} p-5`}>
+          <p className="mb-3 text-xs font-bold uppercase tracking-wider text-slate-400">Ask a question</p>
+          <div className="mb-5 flex flex-wrap gap-2">
+            {['how many did login yet', 'who has not logged in', 'how many absent today', 'who has no course', 'running batches', 'list trainers', 'how many placed', 'full details of the LMS'].map((x) => (
+              <button key={x} type="button" onClick={() => setQ(x)} className="rounded-full border border-brand-200 bg-brand-50 px-3 py-1.5 text-sm font-medium text-brand-700 hover:bg-brand-100 dark:border-brand-900 dark:bg-brand-950/40 dark:text-brand-300">
+                {x}
+              </button>
+            ))}
+          </div>
+          <div className="text-sm text-slate-700 dark:text-slate-300">
+          <p className="mb-2 font-bold">Or find a student by:</p>
           <ul className="list-disc space-y-1 pl-6">
             <li>
               SCLR code: <b>SCLR045</b>, <b>sclr 45</b> or just <b>45</b>
@@ -889,9 +1022,10 @@ const FindTab: React.FC<{ q: string; setQ: (q: string) => void }> = ({ q, setQ }
             </li>
             <li>Email, batch code, course or trainer name</li>
             <li>
-              A question: <b>how do I change batch</b>
+              A how-to: <b>how do I change batch</b>
             </li>
           </ul>
+          </div>
         </div>
       )}
       {data && <HelperResults data={data} />}
@@ -913,17 +1047,26 @@ const TABS = [
 
 export const AdminHelper: React.FC = () => {
   const [params, setParams] = useSearchParams();
+  const { user } = useAuth();
   const q = params.get('q') || '';
   const tab = params.get('tab') || (q ? 'find' : 'today');
   const setTab = (t: string) => setParams(t === 'find' && q ? { tab: t, q } : { tab: t });
 
   return (
     <div className="space-y-5 pb-10">
-      <div>
-        <h1 className="text-3xl font-bold">Helper</h1>
-        <p className="text-lg text-slate-600 dark:text-slate-300">Find any student, see everything about them, and do the common jobs from one place.</p>
+      <div className="relative overflow-hidden rounded-2xl bg-gradient-to-br from-slate-900 via-slate-900 to-brand-900 p-6 text-white shadow-lg">
+        <div className="absolute -right-10 -top-10 h-40 w-40 rounded-full bg-brand-500/30 blur-2xl" />
+        <div className="relative flex items-center gap-4">
+          <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-white/15">
+            <Sparkles className="h-6 w-6" />
+          </span>
+          <div>
+            <h1 className="text-2xl font-bold">Hi {(user?.fullName || '').split(' ')[0] || 'there'}, how can I help you?</h1>
+            <p className="text-sm text-slate-300">Scholar Assistant · find any student, ask about the LMS, and do the common jobs from one place.</p>
+          </div>
+        </div>
       </div>
-      <div className="flex flex-wrap gap-2">
+      <div className="flex flex-wrap gap-1 rounded-2xl border border-slate-200 bg-white p-1 shadow-sm dark:border-slate-800 dark:bg-slate-900">
         {TABS.map((t) => {
           const Icon = t.icon;
           return (
@@ -931,9 +1074,11 @@ export const AdminHelper: React.FC = () => {
               key={t.key}
               type="button"
               onClick={() => setTab(t.key)}
-              className={`${BTN} ${tab === t.key ? 'bg-brand-600 text-white' : 'border-2 border-slate-300 bg-white text-slate-800 dark:border-slate-600 dark:bg-slate-900 dark:text-slate-100'}`}
+              className={`inline-flex flex-1 items-center justify-center gap-2 whitespace-nowrap rounded-xl px-3 py-2.5 text-sm font-semibold transition ${
+                tab === t.key ? 'bg-brand-600 text-white shadow-sm' : 'text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800'
+              }`}
             >
-              <Icon className="h-5 w-5" /> {t.label}
+              <Icon className="h-4 w-4" /> {t.label}
             </button>
           );
         })}

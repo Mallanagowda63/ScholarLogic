@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
-import { Search, X, Users, Layers, BookOpen, UserCog, HelpCircle, Loader2 } from 'lucide-react';
+import { Search, X, Users, Layers, BookOpen, UserCog, HelpCircle, Loader2, Sparkles, ChevronRight, ExternalLink } from 'lucide-react';
 import { api, assetUrl } from '../services/api';
 
 /** One student as the Helper shows it everywhere: photo, SCLR code, name, course, batch, status, login */
@@ -20,9 +20,20 @@ export interface HelperStudent {
   matchedBy?: string[];
 }
 
+export interface HelperAnswer {
+  id: string;
+  title: string;
+  text: string;
+  count: number | null;
+  lines?: string[];
+  link?: { path: string; label: string };
+  hasList?: boolean;
+}
+
 export interface HelperSearchResult {
   q: string;
   how: string;
+  answer?: HelperAnswer | null;
   students: HelperStudent[];
   totalStudents: number;
   batches: { _id: string; batchCode: string; subject: string; trainer: string; timing: string; mode: string; status: string }[];
@@ -47,7 +58,7 @@ const LOGIN_CLS: Record<string, string> = {
 };
 
 export const CodeBadge: React.FC<{ code: string; big?: boolean }> = ({ code, big }) => (
-  <span className={`inline-block rounded-lg bg-slate-900 font-mono font-bold text-white dark:bg-slate-700 ${big ? 'px-3 py-1 text-lg' : 'px-2 py-0.5 text-sm'}`}>{code || 'No code'}</span>
+  <span className={`inline-block rounded-md bg-slate-900 font-mono font-semibold tracking-wide text-white dark:bg-slate-700 ${big ? 'px-2.5 py-1 text-sm' : 'px-2 py-0.5 text-xs'}`}>{code || 'No code'}</span>
 );
 
 export const StudentPhoto: React.FC<{ s: Pick<HelperStudent, 'photoUrl' | 'fullName'>; size?: string }> = ({ s, size = 'h-14 w-14' }) =>
@@ -63,23 +74,24 @@ export const StudentPhoto: React.FC<{ s: Pick<HelperStudent, 'photoUrl' | 'fullN
 export const StudentRow: React.FC<{ s: HelperStudent; onOpen: () => void; extra?: React.ReactNode }> = ({ s, onOpen, extra }) => {
   const st = STATUS_TEXT[s.status] || STATUS_TEXT.ACTIVE;
   return (
-    <div className="flex flex-wrap items-center gap-3 rounded-2xl border border-slate-200 bg-white p-3 dark:border-slate-700 dark:bg-slate-900">
+    <div className="group flex flex-wrap items-center gap-3 rounded-2xl border border-slate-200 bg-white p-3 shadow-sm transition hover:border-brand-300 hover:shadow-md dark:border-slate-800 dark:bg-slate-900">
       <button type="button" onClick={onOpen} className="flex min-w-0 flex-1 items-center gap-3 text-left">
-        <StudentPhoto s={s} />
+        <StudentPhoto s={s} size="h-12 w-12" />
         <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-2">
+            <span className="text-base font-bold text-slate-900 dark:text-white">{s.fullName}</span>
             <CodeBadge code={s.code} />
-            <span className="text-lg font-bold text-slate-900 dark:text-white">{s.fullName}</span>
-            <span className={`rounded-full px-2 py-0.5 text-sm font-semibold ${st.cls}`}>{st.text}</span>
+            <span className={`rounded-full px-2 py-0.5 text-xs font-semibold ${st.cls}`}>{st.text}</span>
           </div>
-          <div className="mt-1 text-base text-slate-600 dark:text-slate-300">
+          <div className="mt-0.5 text-sm text-slate-600 dark:text-slate-300">
             {s.course || <span className="font-semibold text-amber-700 dark:text-amber-400">No course</span>}
             {s.batches.length > 0 && <span> · Batch {s.batches.map((b) => b.code).join(', ')}</span>}
             {s.phone && <span> · {s.phone}</span>}
           </div>
-          <div className={`text-sm font-semibold ${LOGIN_CLS[s.login.key] || ''}`}>{s.login.text}</div>
-          {s.matchedBy && s.matchedBy.length > 0 && <div className="text-sm text-slate-500">Found by: {s.matchedBy.join(', ')}</div>}
+          <div className={`text-xs font-semibold ${LOGIN_CLS[s.login.key] || ''}`}>{s.login.text}</div>
+          {s.matchedBy && s.matchedBy.length > 0 && <div className="text-xs text-slate-500">Found by: {s.matchedBy.join(', ')}</div>}
         </div>
+        {!extra && <ChevronRight className="ml-auto h-5 w-5 shrink-0 text-slate-300 transition group-hover:text-brand-500" />}
       </button>
       {extra}
     </div>
@@ -88,7 +100,7 @@ export const StudentRow: React.FC<{ s: HelperStudent; onOpen: () => void; extra?
 
 const Group: React.FC<{ icon: React.ElementType; title: string; children: React.ReactNode }> = ({ icon: Icon, title, children }) => (
   <div className="mb-3">
-    <p className="mb-1.5 flex items-center gap-2 px-1 text-sm font-bold uppercase tracking-wide text-slate-500">
+    <p className="mb-1.5 flex items-center gap-2 px-1 text-xs font-bold uppercase tracking-wider text-slate-400">
       <Icon className="h-4 w-4" />
       {title}
     </p>
@@ -97,10 +109,82 @@ const Group: React.FC<{ icon: React.ElementType; title: string; children: React.
 );
 
 const Line: React.FC<{ onClick: () => void; children: React.ReactNode }> = ({ onClick, children }) => (
-  <button type="button" onClick={onClick} className="block w-full rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-left text-base hover:border-brand-400 hover:bg-brand-50 dark:border-slate-700 dark:bg-slate-900 dark:hover:bg-slate-800">
+  <button type="button" onClick={onClick} className="block w-full rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-left text-sm shadow-sm transition hover:border-brand-300 hover:bg-brand-50 dark:border-slate-800 dark:bg-slate-900 dark:hover:bg-slate-800">
     {children}
   </button>
 );
+
+/** The answer to a question ("how many did login yet"): number, sentence, and the list on request */
+export const AnswerCard: React.FC<{ q: string; answer: HelperAnswer; onPick?: () => void }> = ({ q, answer, onPick }) => {
+  const navigate = useNavigate();
+  const [list, setList] = useState<{ students: HelperStudent[]; rows: { title: string; sub: string; path?: string }[] } | null>(null);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => setList(null), [q]);
+  const go = (path: string) => {
+    onPick?.();
+    navigate(path);
+  };
+  const showList = () => {
+    setBusy(true);
+    api
+      .get(`/admin/helper/answer?q=${encodeURIComponent(q)}`)
+      .then((r: any) => setList({ students: r.data?.students || [], rows: r.data?.rows || [] }))
+      .finally(() => setBusy(false));
+  };
+  const unknown = answer.id === 'UNKNOWN';
+  return (
+    <div className={`mb-3 overflow-hidden rounded-2xl border shadow-sm ${unknown ? 'border-amber-200 bg-amber-50 dark:border-amber-900 dark:bg-amber-950/30' : 'border-brand-200 bg-white dark:border-brand-900 dark:bg-slate-900'}`}>
+      <div className="flex items-start gap-4 p-4">
+        <span className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-xl ${unknown ? 'bg-amber-100 text-amber-700' : 'bg-gradient-to-br from-brand-500 to-indigo-500 text-white'}`}>
+          <Sparkles className="h-5 w-5" />
+        </span>
+        <div className="min-w-0 flex-1">
+          <p className="text-xs font-bold uppercase tracking-wider text-slate-400">{answer.title}</p>
+          <div className="flex flex-wrap items-baseline gap-x-3">
+            {answer.count != null && <span className="text-4xl font-bold text-slate-900 dark:text-white">{answer.count}</span>}
+            <p className="text-base text-slate-700 dark:text-slate-200">{answer.text}</p>
+          </div>
+          {answer.lines && answer.lines.length > 0 && (
+            <ul className="mt-2 grid gap-1 text-sm text-slate-700 sm:grid-cols-2 dark:text-slate-300">
+              {answer.lines.map((l) => (
+                <li key={l} className="flex items-start gap-2">
+                  <span className="mt-2 h-1.5 w-1.5 shrink-0 rounded-full bg-brand-500" />
+                  {unknown ? <b>“{l}”</b> : l}
+                </li>
+              ))}
+            </ul>
+          )}
+          <div className="mt-3 flex flex-wrap gap-2">
+            {answer.hasList && !list && (
+              <button type="button" onClick={showList} className="inline-flex items-center gap-2 rounded-xl bg-brand-600 px-4 py-2 text-sm font-semibold text-white shadow-sm hover:bg-brand-700">
+                {busy && <Loader2 className="h-4 w-4 animate-spin" />} Show the list
+              </button>
+            )}
+            {answer.link && (
+              <button type="button" onClick={() => go(answer.link!.path)} className="inline-flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-4 py-2 text-sm font-semibold text-slate-700 shadow-sm hover:border-brand-300 hover:text-brand-700 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200">
+                <ExternalLink className="h-4 w-4" /> {answer.link.label}
+              </button>
+            )}
+          </div>
+        </div>
+      </div>
+      {list && (
+        <div className="max-h-[50vh] space-y-2 overflow-y-auto border-t border-slate-100 bg-slate-50 p-3 dark:border-slate-800 dark:bg-slate-950">
+          {list.students.length === 0 && list.rows.length === 0 && <p className="text-sm text-slate-500">Nobody in this list.</p>}
+          {list.students.map((s) => (
+            <StudentRow key={s._id} s={s} onOpen={() => go(`/admin/helper/student/${s._id}`)} />
+          ))}
+          {list.rows.map((r, i) => (
+            <Line key={i} onClick={() => r.path && go(r.path)}>
+              <b>{r.title}</b>
+              <span className="block text-xs text-slate-500">{r.sub}</span>
+            </Line>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+};
 
 /** Results grouped: Students / Batches / Courses / Staff / How do I */
 export const HelperResults: React.FC<{ data: HelperSearchResult; onPick?: () => void }> = ({ data, onPick }) => {
@@ -109,20 +193,21 @@ export const HelperResults: React.FC<{ data: HelperSearchResult; onPick?: () => 
     onPick?.();
     navigate(path);
   };
-  const nothing = !data.students.length && !data.batches.length && !data.courses.length && !data.staff.length && !data.help.length;
+  const nothing = !data.answer && !data.students.length && !data.batches.length && !data.courses.length && !data.staff.length && !data.help.length;
   if (nothing) {
     return (
-      <div className="rounded-2xl bg-amber-50 p-4 text-base text-amber-900 dark:bg-amber-950/40 dark:text-amber-200">
+      <div className="rounded-2xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900 dark:border-amber-900 dark:bg-amber-950/40 dark:text-amber-200">
         Nothing found for <b>“{data.q}”</b>{data.how ? ` (looked for ${data.how})` : ''}. Check the spelling, or try the SCLR code or phone number.
       </div>
     );
   }
   return (
     <div>
+      {data.answer && <AnswerCard q={data.q} answer={data.answer} onPick={onPick} />}
       {data.students.length > 0 && (
         <Group icon={Users} title={`Students${data.totalStudents > data.students.length ? ` (first ${data.students.length} of ${data.totalStudents})` : ''} · by ${data.how}`}>
           {data.students.length > 1 && data.students.every((s) => s.fullName.toLowerCase() === data.students[0].fullName.toLowerCase()) && (
-            <p className="rounded-xl bg-amber-50 px-3 py-2 text-base text-amber-900 dark:bg-amber-950/40 dark:text-amber-200">More than one student has this name. Check the SCLR code before you pick.</p>
+            <p className="rounded-xl bg-amber-50 px-3 py-2 text-sm text-amber-900 dark:bg-amber-950/40 dark:text-amber-200">More than one student has this name. Check the SCLR code before you pick.</p>
           )}
           {data.students.map((s) => (
             <StudentRow key={s._id} s={s} onOpen={() => go(`/admin/helper/student/${s._id}`)} />
@@ -227,14 +312,14 @@ export const HelperSearchBox: React.FC = () => {
     const text = q.trim();
     if (!text) return;
     setOpen(false);
-    if (data && data.q === text && data.students.length === 1 && !data.batches.length && !data.staff.length) navigate(`/admin/helper/student/${data.students[0]._id}`);
+    if (data && data.q === text && !data.answer && data.students.length === 1 && !data.batches.length && !data.staff.length) navigate(`/admin/helper/student/${data.students[0]._id}`);
     else navigate(`/admin/helper?q=${encodeURIComponent(text)}`);
   };
 
   return (
     <div ref={box} className="relative mb-6">
       <form onSubmit={submit} className="relative">
-        <Search className="pointer-events-none absolute left-4 top-1/2 h-6 w-6 -translate-y-1/2 text-slate-400" />
+        <Search className="pointer-events-none absolute left-4 top-1/2 h-5 w-5 -translate-y-1/2 text-slate-400" />
         <input
           ref={input}
           value={q}
@@ -244,9 +329,9 @@ export const HelperSearchBox: React.FC = () => {
           }}
           onFocus={() => setOpen(true)}
           onKeyDown={(e) => e.key === 'Escape' && setOpen(false)}
-          placeholder="Find a student: SCLR code, name, phone or email"
-          className="w-full rounded-2xl border-2 border-slate-300 bg-white py-4 pl-14 pr-24 text-lg text-slate-900 shadow-sm outline-none focus:border-brand-500 dark:border-slate-600 dark:bg-slate-900 dark:text-white"
-          aria-label="Find a student"
+          placeholder="Ask Scholar Assistant: SCLR code, name, phone, or a question like “how many did login yet”"
+          className="w-full rounded-2xl border border-slate-200 bg-white py-3 pl-12 pr-24 text-base text-slate-900 shadow-sm outline-none transition placeholder:text-slate-400 focus:border-brand-500 focus:ring-4 focus:ring-brand-100 dark:border-slate-700 dark:bg-slate-900 dark:text-white dark:focus:ring-brand-900/40"
+          aria-label="Ask Scholar Assistant"
         />
         <div className="absolute right-3 top-1/2 flex -translate-y-1/2 items-center gap-2">
           {loading && <Loader2 className="h-5 w-5 animate-spin text-slate-400" />}

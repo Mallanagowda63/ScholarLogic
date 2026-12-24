@@ -6,7 +6,7 @@ import { seedDatabase } from '../src/scripts/seed';
 import { Student } from '../src/models/Student';
 import { User } from '../src/models/User';
 import { HelperLog } from '../src/models/HelperLog';
-import { factsFromMessage, howToFor, intentsIn, nameScore, phoneFrom, sclrCodeFrom } from '../src/services/helperText';
+import { factsFromMessage, howToFor, intentsIn, nameScore, phoneFrom, questionFrom, sclrCodeFrom } from '../src/services/helperText';
 
 describe('Admin Helper: text rules (no AI)', () => {
   it('reads an SCLR code in any form', () => {
@@ -51,6 +51,21 @@ My number is +91 98450-12345 and mail varun.c@gmail.com. Also my friend sclr-46 
     expect(intentsIn('need my certificate').map((i) => i.intent)).toEqual(['CERTIFICATE']);
     expect(intentsIn('what is the batch timing').map((i) => i.intent)).toEqual(['BATCH']);
     expect(intentsIn('hello')).toEqual([]);
+  });
+
+  it('understands fixed questions about the LMS', () => {
+    const id = (q: string) => questionFrom(q)?.id;
+    expect(id('how many did login yet')).toBe('LOGGED_IN');
+    expect(id('how many students did not login yet')).toBe('NOT_LOGGED_IN');
+    expect(id('who never logged in')).toBe('NOT_LOGGED_IN');
+    expect(id('how many absent today')).toBe('ABSENT_TODAY');
+    expect(id('who has no course')).toBe('NO_COURSE');
+    expect(id('running batches')).toBe('BATCHES_RUNNING');
+    expect(id('list trainers')).toBe('TRAINERS');
+    expect(id('give me the full details of the LMS')).toBe('OVERVIEW');
+    expect(questionFrom('how many students in Cloud Computing')).toEqual({ id: 'IN_COURSE_OR_BATCH', arg: 'Cloud Computing' });
+    // Names, codes and how-to questions are not counted as questions
+    for (const q of ['varun', 'sclr 45', 'send login', 'how do I change batch']) expect(questionFrom(q)).toBeNull();
   });
 
   it('finds "How do I" help for common tasks', () => {
@@ -184,6 +199,23 @@ describe('Admin Helper: API', () => {
   it('there is no delete in the Helper', async () => {
     expect((await request(app).delete(`/api/admin/helper/students/${made.varunK._id}`).set('Authorization', `Bearer ${admin}`)).status).toBe(404);
     expect(await Student.exists({ _id: made.varunK._id })).toBeTruthy();
+  });
+
+  it('answers questions with a number and a list', async () => {
+    const res = await get(`/search?q=${encodeURIComponent('how many did login yet')}`);
+    expect(res.body.data.answer.id).toBe('LOGGED_IN');
+    expect(res.body.data.answer.text).toMatch(/have not logged in yet/);
+    expect(res.body.data.students).toEqual([]);
+    const list = await get(`/answer?q=${encodeURIComponent('who has not logged in')}`);
+    expect(list.body.data.answer.count).toBeGreaterThanOrEqual(3);
+    expect(list.body.data.students.map((s: any) => s.code)).toEqual(expect.arrayContaining(['SCLR045', 'SCLR405']));
+    for (const q of ['full details of the LMS', 'list trainers', 'how many courses', 'running batches', 'how many exams', 'open jobs?', 'how many placed']) {
+      const r = await get(`/answer?q=${encodeURIComponent(q)}`);
+      expect(r.status, q).toBe(200);
+      expect(r.body.data.answer.id, q).not.toBe('UNKNOWN');
+    }
+    const off = await get(`/search?q=${encodeURIComponent('what is the weather today?')}`);
+    expect(off.body.data.answer.id).toBe('UNKNOWN');
   });
 
   it("today's work counts", async () => {

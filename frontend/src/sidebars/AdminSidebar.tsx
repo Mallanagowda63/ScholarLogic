@@ -47,7 +47,7 @@ export const AdminSidebar: React.FC = () => {
   if (!user) return null;
 
   const adminLinks = [
-    { name: 'Helper', path: '/admin/helper', icon: Sparkles },
+    { name: 'Scholar Assistant', path: '/admin/helper', icon: Sparkles },
     { name: 'Dashboard', path: '/admin/dashboard', icon: LayoutDashboard },
     { name: 'Students', path: '/admin/students', icon: Users },
     { name: 'Student Login & ID Card', path: '/admin/student-logins', icon: ScanLine },
@@ -96,14 +96,14 @@ export const AdminSidebar: React.FC = () => {
         </div>
 
         {/* Helper: "Hi, how can I help you?" — type a code, name or phone and press Enter */}
-        <div className="mb-5 rounded-2xl border-2 border-brand-200 bg-brand-50 p-3 dark:border-brand-800 dark:bg-brand-950/40">
-          <button type="button" onClick={() => navigate('/admin/helper')} className="flex w-full items-center gap-2 text-left">
-            <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-brand-600 text-white">
-              <Sparkles className="h-5 w-5" />
+        <div className="mb-5 rounded-2xl border border-brand-100 bg-gradient-to-br from-brand-50 to-indigo-50 p-3 shadow-sm dark:border-brand-900 dark:from-brand-950/50 dark:to-indigo-950/40">
+          <button type="button" onClick={() => navigate('/admin/helper')} className="flex w-full items-center gap-2.5 text-left">
+            <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-brand-500 to-indigo-500 text-white shadow">
+              <Sparkles className="h-4 w-4" />
             </span>
-            <span>
-              <span className="block text-sm font-bold text-slate-900 dark:text-white">Hi {user.fullName.split(' ')[0]}, how can I help you?</span>
-              <span className="block text-[11px] text-slate-500">Find a student or a task</span>
+            <span className="min-w-0">
+              <span className="block truncate text-xs font-bold text-slate-900 dark:text-white">Hi {user.fullName.split(' ')[0]} 👋</span>
+              <span className="block truncate text-[11px] text-slate-500 dark:text-slate-400">How can I help you?</span>
             </span>
           </button>
           <form
@@ -119,9 +119,9 @@ export const AdminSidebar: React.FC = () => {
             <input
               value={ask}
               onChange={(e) => setAsk(e.target.value)}
-              placeholder="SCLR code, name, phone…"
-              className="w-full rounded-xl border border-slate-300 bg-white py-2 pl-8 pr-2 text-sm outline-none focus:border-brand-500 dark:border-slate-600 dark:bg-slate-900"
-              aria-label="Ask the Helper"
+              placeholder="Ask or search…"
+              className="w-full rounded-lg border border-white bg-white/90 py-1.5 pl-8 pr-2 text-xs shadow-sm outline-none focus:border-brand-400 dark:border-slate-700 dark:bg-slate-900"
+              aria-label="Ask Scholar Assistant"
             />
           </form>
         </div>
