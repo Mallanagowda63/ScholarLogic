@@ -156,11 +156,9 @@ const RegistrationForm: React.FC<{
         <div className="text-xs">
           <p className="font-bold text-slate-900 dark:text-white">{reg.fullName}</p>
           <p className="mt-1 text-slate-600 dark:text-slate-300">
-            {reg.photo
-              ? 'Photo from the registration form. Check it is the same person; it becomes their profile photo when you verify.'
-              : reg.photoUrl
-                ? 'The photo could not be copied from Google Drive yet. Use the “Drive” link to see it.'
-                : 'No photo attached on the form. The student adds one on the ID card form.'}
+            {reg.photoUrl
+              ? 'The registration photo stays in Google Drive (use the “Drive” link). The photo saved for the student is the one from the ID card form.'
+              : 'No photo attached on the form. The student adds one on the ID card form.'}
           </p>
         </div>
       </div>

@@ -14,7 +14,6 @@ import { normalizePhone, mapCourse } from './googleFormService';
 import { createStudentAccount } from './studentAccountService';
 import { StudentRegistration } from '../models/StudentRegistration';
 import { GoogleFormSubmission } from '../models/GoogleFormSubmission';
-import { applyPhotoToStudent } from './formPhotoService';
 import { queueCourseOverviewEmail } from './studentUpdateEmail';
 
 /**
@@ -364,7 +363,6 @@ export async function createStudentFrom(sub: IIdCardSubmission, byUserId?: strin
     reg.rejectionReason = '';
     await reg.save();
     await GoogleFormSubmission.updateMany({ registrationId: reg._id }, { studentId: created.student._id });
-    await applyPhotoToStudent(created.student._id, reg.photoUrl, true).catch(() => false);
     // Same course email the registration would have sent, without asking for the ID card again
     queueCourseOverviewEmail(created.student._id);
   }
@@ -514,6 +512,42 @@ async function precheckNewStudent(sub: IIdCardSubmission) {
   return sub.save();
 }
 
+/**
+ * A student who fills the new-student ID card form twice leaves two answers. Keep one per person (same email
+ * or phone): an answer already handled (verified / emailed) wins, otherwise the newest; the other waiting
+ * answers become DUPLICATE with a note, so the admin sees each person once. Returns how many were marked.
+ */
+export async function markRepeatNewStudentAnswers(): Promise<number> {
+  const subs = await IdCardSubmission.find({ form: 'NEW_STUDENT', status: { $nin: ['DELETED', 'IGNORED', 'DUPLICATE'] } })
+    .sort({ submittedAt: -1 })
+    .select('status email phone submittedAt loginId studentId');
+  const waiting = (s: IIdCardSubmission) => s.status === 'NEEDS_REVIEW';
+  const ordered = [...subs.filter((s) => !waiting(s)), ...subs.filter(waiting)];
+  const keeper = new Map<string, IIdCardSubmission>();
+  let marked = 0;
+  for (const s of ordered) {
+    const keys: string[] = [];
+    const e = String(s.email || '').trim().toLowerCase();
+    if (EMAIL_RE.test(e)) keys.push(`e:${e}`);
+    const p = normalizePhone(s.phone);
+    if (p.length === 10) keys.push(`p:${p}`);
+    const kept = keys.map((k) => keeper.get(k)).find(Boolean);
+    if (kept && waiting(s)) {
+      const day = (d?: Date) => (d ? d.toISOString().slice(0, 10) : '');
+      s.status = 'DUPLICATE';
+      s.note = waiting(kept)
+        ? `Filled the form again on ${day(kept.submittedAt)}: verify that newer answer instead`
+        : `Filled the form again; already handled on the answer of ${day(kept.submittedAt)}${kept.loginId ? ` (${kept.loginId})` : ''}`;
+      if (!s.studentId && kept.studentId) s.studentId = kept.studentId;
+      await s.save();
+      marked += 1;
+      continue;
+    }
+    for (const k of keys) if (!keeper.has(k)) keeper.set(k, s);
+  }
+  return marked;
+}
+
 /** Stores one answer from the sheet the first time it is seen, then processes it */
 async function ingest(payload: any, form: IdCardFormKind): Promise<'new' | 'known' | 'empty'> {
   const fields = readFields(payload);
@@ -596,6 +630,7 @@ async function doSync(form: IdCardFormKind, trigger: 'manual' | 'auto'): Promise
     if (!Array.isArray(body.responses)) throw new Error('Google answered without responses: check the secret in the Apps Script');
     result.total = body.responses.length;
     for (const payload of body.responses) if ((await ingest(payload, form)) === 'new') result.added += 1;
+    if (form === 'NEW_STUDENT') await markRepeatNewStudentAnswers();
     result.ok = true;
     result.message = `${cfg.label}: ${result.added} new answer${result.added === 1 ? '' : 's'} (${result.total} on the form)`;
   } catch (err: any) {

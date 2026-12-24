@@ -4,7 +4,7 @@ import { authenticateUser, authorizeRoles, AuthRequest } from '../middleware/aut
 import { asyncHandler } from '../utils/asyncHandler';
 import { AppError } from '../middleware/errorHandler';
 import { IdCardSubmission } from '../models/IdCardSubmission';
-import { connectedForms, createStudentFrom, getLastIdCardSync, nextSclrCode, sendLoginFor, syncIdCardForm } from '../services/idCardFormService';
+import { connectedForms, createStudentFrom, getLastIdCardSync, markRepeatNewStudentAnswers, nextSclrCode, sendLoginFor, syncIdCardForm } from '../services/idCardFormService';
 import { applyPhotoToStudent, driveIdFrom, lastPhotoSync, storedPhotoUrls, syncFormPhotos } from '../services/formPhotoService';
 
 /** Admin → ID Card Form: answers to the "Student info" form, which ones got their login, and the ones to check */
@@ -45,6 +45,7 @@ const view = (s: any, photos: Map<string, string> = new Map()) => ({
 router.get(
   '/',
   asyncHandler(async (_req: AuthRequest, res: Response) => {
+    await markRepeatNewStudentAnswers().catch(() => 0);
     const subs = await IdCardSubmission.find({ status: { $ne: 'DELETED' } })
       .sort({ submittedAt: -1 })
       .limit(1000)

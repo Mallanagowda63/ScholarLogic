@@ -48,7 +48,7 @@ const STATUS: Record<Status, { label: string; cls: string }> = {
   ASSIGNED: { label: 'Waiting for eSSL machine', cls: 'bg-sky-50 text-sky-700 dark:bg-sky-950/40 dark:text-sky-300' },
   NEEDS_REVIEW: { label: 'Needs review', cls: 'bg-amber-50 text-amber-800 dark:bg-amber-950/40 dark:text-amber-300' },
   EMAIL_FAILED: { label: 'Email failed', cls: 'bg-rose-50 text-rose-700 dark:bg-rose-950/40 dark:text-rose-300' },
-  DUPLICATE: { label: 'Already sent', cls: 'bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300' },
+  DUPLICATE: { label: 'Filled again', cls: 'bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300' },
   IGNORED: { label: 'Dismissed', cls: 'bg-slate-100 text-slate-500 dark:bg-slate-800 dark:text-slate-400' },
 };
 
@@ -207,7 +207,7 @@ export const AdminIdCardForm: React.FC = () => {
     const c: Record<string, number> = { ALL: 0, TODO: 0, SENT: 0, ASSIGNED: 0, NEEDS_REVIEW: 0, EMAIL_FAILED: 0, DUPLICATE: 0, IGNORED: 0 };
     (answers || []).forEach((a) => {
       if (formFilter !== 'BOTH' && a.form !== formFilter) return;
-      c.ALL += 1;
+      if (a.status !== 'DUPLICATE') c.ALL += 1;
       c[a.status] += 1;
       if (a.status === 'NEEDS_REVIEW' || a.status === 'EMAIL_FAILED') c.TODO += 1;
     });
@@ -220,6 +220,7 @@ export const AdminIdCardForm: React.FC = () => {
       if (formFilter !== 'BOTH' && a.form !== formFilter) return false;
       if (tab === 'TODO' && a.status !== 'NEEDS_REVIEW' && a.status !== 'EMAIL_FAILED') return false;
       if (tab !== 'TODO' && tab !== 'ALL' && a.status !== tab) return false;
+      if (tab === 'ALL' && a.status === 'DUPLICATE') return false;
       if (!term) return true;
       return [a.name, a.email, a.phone, a.idCardRaw, a.idCardCode, a.loginId, a.student?.fullName, a.course].join(' ').toLowerCase().includes(term);
     });
@@ -238,7 +239,7 @@ export const AdminIdCardForm: React.FC = () => {
     { k: 'TODO', label: 'To check' },
     { k: 'ASSIGNED', label: 'Waiting for eSSL machine' },
     { k: 'SENT', label: 'Login emailed' },
-    { k: 'DUPLICATE', label: 'Already sent' },
+    { k: 'DUPLICATE', label: 'Filled again' },
     { k: 'IGNORED', label: 'Dismissed' },
   ];
 

@@ -1,13 +1,13 @@
 import { env } from '../config/env';
 import { FormPhoto } from '../models/FormPhoto';
 import { ProfilePhoto } from '../models/ProfilePhoto';
-import { StudentRegistration } from '../models/StudentRegistration';
 import { IdCardSubmission } from '../models/IdCardSubmission';
 import { Student } from '../models/Student';
 import { User } from '../models/User';
 
 /**
- * Student photos from the Google Forms (registration "Attach a photo", ID card forms "Id Card Pic" / "photo").
+ * Student photos from the ID card Google Forms ("Id Card Pic" / "photo"). Registration form photos are NOT copied
+ * (to save storage): they stay in Drive only, and old copies are removed at start-up.
  * The files are private in the form owner's Drive, so each form's Apps Script hands a photo over when asked with
  * the secret and the file id (only files attached to that form's answers). The copy is stored in FormPhoto and
  * served at /api/form-photos/<driveId>. When the student is verified / linked, the photo becomes their profile photo.
@@ -122,12 +122,8 @@ export const lastPhotoSync: { at?: Date; fetched: number; failed: number; applie
 /** Fetches photos not stored yet (a few per run), then gives verified students their photo */
 export function syncFormPhotos(limit = 30) {
   const job = running.then(async () => {
-    const [regs, cards] = await Promise.all([
-      StudentRegistration.find({ photoUrl: { $nin: ['', null] } }).select('photoUrl studentId verificationStatus').lean(),
-      IdCardSubmission.find({ idCardPicUrl: { $nin: ['', null] }, status: { $ne: 'DELETED' } }).select('form idCardPicUrl studentId').lean(),
-    ]);
+    const cards = await IdCardSubmission.find({ idCardPicUrl: { $nin: ['', null] }, status: { $ne: 'DELETED' } }).select('form idCardPicUrl studentId').lean();
     const wanted: { source: Source; driveId: string }[] = [
-      ...regs.map((r: any) => ({ source: 'REGISTRATION' as Source, driveId: driveIdFrom(r.photoUrl) })),
       ...cards.map((c: any) => ({ source: (c.form === 'NEW_STUDENT' ? 'NEW_STUDENT' : 'STUDENT_INFO') as Source, driveId: driveIdFrom(c.idCardPicUrl) })),
     ].filter((w) => w.driveId);
     const known = new Map((await FormPhoto.find({ driveId: { $in: wanted.map((w) => w.driveId) } }).select('driveId fetchedAt tries').lean()).map((p) => [p.driveId, p]));
@@ -145,10 +141,9 @@ export function syncFormPhotos(limit = 30) {
       else if (r === 'fail') failed++;
       else paused.add(w.source); // that form's script is old or Google is busy: stop asking it this round
     }
-    // Linked students without a profile photo get the form photo (ID card photo first: it is the newer one)
+    // Linked students without a profile photo get their ID card form photo
     let applied = 0;
     for (const c of cards as any[]) if (c.studentId && (await applyPhotoToStudent(c.studentId, c.idCardPicUrl))) applied++;
-    for (const r of regs as any[]) if (r.studentId && (await applyPhotoToStudent(r.studentId, r.photoUrl))) applied++;
     Object.assign(lastPhotoSync, { at: new Date(), fetched, failed, applied, message: `${fetched} photo(s) saved, ${failed} not reachable, ${applied} set on student profiles, ${Math.max(0, todo.length - limit)} waiting` });
     if (fetched || failed || applied) console.log(`📷 Form photos: ${lastPhotoSync.message}`);
     return { ...lastPhotoSync };
@@ -157,7 +152,14 @@ export function syncFormPhotos(limit = 30) {
   return job;
 }
 
+/** Registration form photos are no longer kept: drop the copies saved before (they are still in Google Drive) */
+async function dropRegistrationPhotos() {
+  const r = await FormPhoto.deleteMany({ source: 'REGISTRATION' });
+  if (r.deletedCount) console.log(`📷 Removed ${r.deletedCount} saved registration-form photo(s); only ID card photos are kept`);
+}
+
 export function startFormPhotoSync() {
+  void dropRegistrationPhotos().catch((e) => console.warn('📷 Could not remove registration photos:', e?.message || e));
   const run = () => syncFormPhotos().catch((e) => console.warn('📷 Form photo sync failed:', e?.message || e));
   setTimeout(run, 60000);
   return setInterval(run, 10 * 60000);
