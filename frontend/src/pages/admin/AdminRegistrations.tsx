@@ -116,7 +116,12 @@ const RegistrationForm: React.FC<{
         onDone('Registration updated');
       } else {
         const res: any = await api.post(`/tracking/registrations/${reg._id}/verify`, form);
-        onDone(`Verified — Student ID ${res.data.student.studentId}`, res.data.student._id);
+        onDone(
+          res.data.linked
+            ? `Already a student (${res.data.student.studentId}) — registration linked to them, no duplicate made`
+            : `Verified — Student ID ${res.data.student.studentId}`,
+          res.data.student._id
+        );
       }
     } catch (err: any) {
       setError(err.message);

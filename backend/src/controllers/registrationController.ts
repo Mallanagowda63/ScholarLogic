@@ -25,6 +25,7 @@ import {
   syncFromGoogleSheet,
 } from '../services/googleFormService';
 import { createStudentAccount, generateStudentId } from '../services/studentAccountService';
+import { namesMatch } from '../services/idCardFormService';
 
 const oid = (raw: unknown, label = 'ID') => {
   const id = Array.isArray(raw) ? raw[0] : raw;
@@ -250,11 +251,39 @@ export const verifyRegistration = async (req: AuthRequest, res: Response) => {
   const courseId = b.courseId || reg.courseId;
   if (!courseId) throw new AppError('Assign a course before verifying', 400, 'COURSE_REQUIRED');
 
-  // Last duplicate check: someone may have been added manually since the form was submitted
+  // Last duplicate check: the same person may already be a student, e.g. made from the ID card form or added
+  // manually since this form was submitted. Same name → link this registration to them, never a second student.
   const normalized = normalizePhone(phone);
-  if (normalized.length >= 10) {
-    const clash = await Student.findOne({ phone: phoneMatcher(normalized) }).select('studentId');
-    if (clash) throw new AppError(`A student with this phone already exists (${clash.studentId})`, 409, 'DUPLICATE');
+  const byPhone: any = normalized.length >= 10 ? await Student.findOne({ phone: phoneMatcher(normalized) }).populate('userId', 'fullName') : null;
+  const emailUser: any = !byPhone && email ? await User.findOne({ email, role: 'STUDENT' }).select('_id') : null;
+  const byEmail: any = emailUser ? await Student.findOne({ userId: emailUser._id }).populate('userId', 'fullName') : null;
+  const existing = byPhone || byEmail;
+  if (existing) {
+    const theirName = String(existing.userId?.fullName || '');
+    if (!namesMatch(fullName, theirName)) {
+      throw new AppError(
+        `A student with this ${byPhone ? 'phone' : 'email'} already exists (${existing.studentId}, ${theirName || 'no name'}) under a different name. Check it, or change the ${byPhone ? 'phone' : 'email'} before verifying.`,
+        409,
+        'DUPLICATE'
+      );
+    }
+    const filled: Record<string, any> = {};
+    if (!existing.address && (b.address ?? reg.address)) filled.address = String(b.address ?? reg.address);
+    if (!existing.dateOfBirth && (b.dateOfBirth ?? reg.dateOfBirth)) filled.dateOfBirth = String(b.dateOfBirth ?? reg.dateOfBirth);
+    if (!existing.college && (b.college ?? reg.college)) filled.college = String(b.college ?? reg.college);
+    if (!existing.branch && (b.degreeStream ?? reg.degreeStream)) filled.branch = String(b.degreeStream ?? reg.degreeStream);
+    if (!existing.registrationId) filled.registrationId = reg._id;
+    if (!existing.enrollment?.courseId && courseId) filled['enrollment.courseId'] = oid(String(courseId), 'course');
+    if (Object.keys(filled).length) await Student.updateOne({ _id: existing._id }, { $set: filled });
+    reg.verificationStatus = 'VERIFIED';
+    reg.verifiedAt = new Date();
+    reg.verifiedById = req.user?.userId as any;
+    reg.studentId = existing._id;
+    reg.rejectionReason = '';
+    await reg.save();
+    await GoogleFormSubmission.updateMany({ registrationId: reg._id }, { studentId: existing._id });
+    await applyPhotoToStudent(existing._id, reg.photoUrl, false).catch(() => false);
+    return res.json({ success: true, data: { student: { _id: existing._id, studentId: existing.studentId }, linked: true } });
   }
   // An email already used by another account is dropped rather than blocking verification
   const emailToUse = email && !(await User.exists({ email })) ? email : '';

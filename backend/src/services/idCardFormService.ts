@@ -12,6 +12,10 @@ import { isPlaceholderEmail } from './trackingService';
 import { emailService } from './emailService';
 import { normalizePhone, mapCourse } from './googleFormService';
 import { createStudentAccount } from './studentAccountService';
+import { StudentRegistration } from '../models/StudentRegistration';
+import { GoogleFormSubmission } from '../models/GoogleFormSubmission';
+import { applyPhotoToStudent } from './formPhotoService';
+import { queueCourseOverviewEmail } from './studentUpdateEmail';
 
 /**
  * "Student info - ScholarLogic" Google Form → login emails.
@@ -233,6 +237,17 @@ export async function nextSclrCode(): Promise<string> {
   return `SCLR${String(max + 1).padStart(3, '0')}`;
 }
 
+/** The same person's registration-form answer that no admin has verified yet (matched by email, Google account or phone) */
+export async function pendingRegistrationFor(email: string, phone: string) {
+  const or: any[] = [];
+  const e = String(email || '').trim().toLowerCase();
+  if (EMAIL_RE.test(e)) or.push({ email: e }, { submittedByEmail: e });
+  const p = normalizePhone(phone);
+  if (p.length === 10) or.push({ phoneNormalized: p });
+  if (!or.length) return null;
+  return StudentRegistration.findOne({ $or: or, verificationStatus: 'PENDING' }).sort({ lastSubmittedAt: -1 });
+}
+
 /**
  * New-student form: create the student with the next SCLR code (login ID = Student ID = machine code) and
  * email the login. Skipped when the email or phone already belongs to a student (they get "Needs review").
@@ -282,7 +297,10 @@ export async function createStudentFrom(sub: IIdCardSubmission, byUserId?: strin
     await sub.save();
     return;
   }
-  const course: any = await mapCourse(sub.course);
+  // The same person may also have filled the registration form, still waiting for verification:
+  // make ONE student from both answers and close that registration, so verifying it later can't add a second one
+  const reg: any = await pendingRegistrationFor(sub.email, sub.phone);
+  const course: any = reg?.courseId ? { _id: reg.courseId, name: reg.requestedCourse } : await mapCourse(sub.course);
   let created: any = null;
   let code = '';
   const password = generatePassword();
@@ -292,13 +310,38 @@ export async function createStudentFrom(sub: IIdCardSubmission, byUserId?: strin
       created = await createStudentAccount({
         fullName: sub.name.trim(),
         email: sub.email,
-        phone,
+        phone: phone || reg?.phoneNormalized || '',
         courseId: course?._id || null,
         password,
         customStudentId: code,
         registrationSource: 'GOOGLE_FORM',
-        joinedDetails: `Added from the ID card form (code ${code})`,
-        education: { tenthPercentage: sub.tenthPercentage, twelfthPercentage: sub.twelfthPercentage },
+        ...(reg
+          ? {
+              address: reg.address,
+              mode: reg.preferredMode,
+              preferredTiming: reg.preferredTiming,
+              joiningDate: reg.joiningDate || null,
+              remarks: reg.comments,
+              registrationId: reg._id,
+            }
+          : {}),
+        joinedDetails: reg
+          ? `Added from the ID card form (code ${code}) together with the registration form of ${reg.submittedAt.toDateString()}`
+          : `Added from the ID card form (code ${code})`,
+        education: {
+          tenthPercentage: sub.tenthPercentage || reg?.tenthPercentage,
+          twelfthPercentage: sub.twelfthPercentage || reg?.twelfthPercentage,
+          ...(reg
+            ? {
+                dateOfBirth: reg.dateOfBirth,
+                college: reg.college,
+                degree: reg.degree,
+                branch: reg.degreeStream,
+                graduationYear: reg.passOutYear,
+                cgpa: reg.degreePercentage,
+              }
+            : {}),
+        },
       });
     } catch (err: any) {
       if (err?.statusCode === 409 && /Student ID/.test(String(err?.message))) continue; // code taken a moment ago: next one
@@ -313,14 +356,31 @@ export async function createStudentFrom(sub: IIdCardSubmission, byUserId?: strin
     return;
   }
   await Student.updateOne({ _id: created.student._id }, { $set: { biometricId: code } });
+  if (reg) {
+    reg.verificationStatus = 'VERIFIED';
+    reg.verifiedAt = new Date();
+    if (byUserId) reg.verifiedById = new mongoose.Types.ObjectId(byUserId);
+    reg.studentId = created.student._id;
+    reg.rejectionReason = '';
+    await reg.save();
+    await GoogleFormSubmission.updateMany({ registrationId: reg._id }, { studentId: created.student._id });
+    await applyPhotoToStudent(created.student._id, reg.photoUrl, true).catch(() => false);
+    // Same course email the registration would have sent, without asking for the ID card again
+    queueCourseOverviewEmail(created.student._id);
+  }
   await AuditLog.create({
     userId: byUserId,
     userRole: byUserId ? 'ADMIN' : 'SYSTEM',
     action: 'STUDENT_CREATED',
     resource: 'STUDENT',
-    metadata: { via: 'ID_CARD_FORM', studentId: code, name: sub.name, course: course?.name || sub.course },
+    metadata: { via: 'ID_CARD_FORM', studentId: code, name: sub.name, course: course?.name || sub.course, registrationId: reg?._id },
   }).catch(() => undefined);
-  await markWaitingForMachine(sub, created.student._id, code, `Verified; new student ${code} created${course ? ` (${course.name})` : ''}`);
+  await markWaitingForMachine(
+    sub,
+    created.student._id,
+    code,
+    `Verified; new student ${code} created${course?.name ? ` (${course.name})` : ''}${reg ? '; their registration-form answer is linked (no second student)' : ''}`
+  );
   return { code, password };
 }
 
@@ -443,6 +503,12 @@ async function precheckNewStudent(sub: IIdCardSubmission) {
     }
   } else if (sameEmail && sameEmail.role !== 'STUDENT') {
     problems.push('this email belongs to a staff account');
+  } else if (!problems.length) {
+    const reg: any = await pendingRegistrationFor(sub.email, sub.phone);
+    if (reg) {
+      sub.note = `Also filled the registration form as "${reg.fullName}" (${reg.submittedAt.toISOString().slice(0, 10)}), not verified yet. Verifying here makes ONE student from both forms and closes that registration.`;
+      return sub.save();
+    }
   }
   sub.note = problems.length ? `Check before verifying: ${problems.join('; ')}` : 'Waiting for admin verification. The ID card number and password are given when verified.';
   return sub.save();
