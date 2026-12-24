@@ -34,6 +34,7 @@ import integrationRoutes from './routes/integrationRoutes';
 import mockInterviewRoutes from './routes/mockInterviewRoutes';
 import attendanceRoutes from './routes/attendanceRoutes';
 import admsRoutes from './routes/admsRoutes';
+import helperRoutes from './routes/helperRoutes';
 
 const app = express();
 
@@ -164,6 +165,7 @@ app.use('/api/notifications', notificationRoutes);
 app.use('/api/admin/staff', staffRoutes);
 app.use('/api/admin/student-logins', studentLoginRoutes);
 app.use('/api/admin/id-card-form', idCardFormRoutes);
+app.use('/api/admin/helper', helperRoutes);
 app.use('/api/admin', adminRoutes);
 app.use('/api/trainer', trainerRoutes);
 app.use('/api/tracking', trackingRoutes);

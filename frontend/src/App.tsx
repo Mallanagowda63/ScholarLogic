@@ -125,6 +125,8 @@ const TrainerAnalytics = lazyPage(() => import('./pages/trainer/TrainerAnalytics
 const StaffProfile = lazyPage(() => import('./pages/shared/StaffProfile'), 'StaffProfile');
 const OfflineMarks = lazyPage(() => import('./pages/shared/OfflineMarks'), 'OfflineMarks');
 const CodingBank = lazyPage(() => import('./pages/shared/CodingBank'), 'CodingBank');
+const AdminHelper = lazyPage(() => import('./pages/admin/AdminHelper'), 'AdminHelper');
+const AdminHelperStudent = lazyPage(() => import('./pages/admin/AdminHelper'), 'AdminHelperStudent');
 const AdminCrm = lazyPage(() => import('./pages/admin/AdminCrm'), 'AdminCrm');
 const StudentCoding = lazyPage(() => import('./pages/student/StudentCoding'), 'StudentCoding');
 const StudentCodingFolder = lazyPage(() => import('./pages/student/StudentCoding'), 'StudentCodingFolder');
@@ -232,6 +234,8 @@ export const App: React.FC = () => {
             {/* 4. ADMIN PORTAL (RoleGuard ADMIN, SUPER_ADMIN) */}
             <Route element={<RoleGuard allowedRoles={['ADMIN', 'SUPER_ADMIN']} />}>
               <Route element={<AdminLayout />}>
+                <Route path="/admin/helper" element={<AdminHelper />} />
+                <Route path="/admin/helper/student/:id" element={<AdminHelperStudent />} />
                 <Route path="/admin/dashboard" element={<AdminDashboard />} />
                 <Route path="/admin/students" element={<AdminStudents />} />
                 <Route path="/admin/students/:id" element={<AdminStudentJourney />} />

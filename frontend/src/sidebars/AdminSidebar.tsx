@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { UserAvatar } from '../components/UserAvatar';
 import { api } from '../services/api';
-import { NavLink, useLocation } from 'react-router-dom';
+import { NavLink, useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import {
   QrCode,
@@ -25,13 +25,15 @@ import {
   Fingerprint,
   IdCard,
   ScanLine,
-  FileSpreadsheet, ClipboardList, Code2, Handshake, ExternalLink } from 'lucide-react';
+  FileSpreadsheet, ClipboardList, Code2, Handshake, ExternalLink, Sparkles, Search } from 'lucide-react';
 
 export const AdminSidebar: React.FC = () => {
   const { user } = useAuth();
   const location = useLocation();
   const onSubjectsTab = location.pathname === '/admin/courses' && location.search.includes('tab=subjects');
   const [pendingRegistrations, setPendingRegistrations] = useState(0);
+  const navigate = useNavigate();
+  const [ask, setAsk] = useState('');
 
   // Refresh the badge on navigation so new Google Form responses show up without a reload
   useEffect(() => {
@@ -45,6 +47,7 @@ export const AdminSidebar: React.FC = () => {
   if (!user) return null;
 
   const adminLinks = [
+    { name: 'Helper', path: '/admin/helper', icon: Sparkles },
     { name: 'Dashboard', path: '/admin/dashboard', icon: LayoutDashboard },
     { name: 'Students', path: '/admin/students', icon: Users },
     { name: 'Student Login & ID Card', path: '/admin/student-logins', icon: ScanLine },
@@ -90,6 +93,37 @@ export const AdminSidebar: React.FC = () => {
               </span>
             </div>
           </div>
+        </div>
+
+        {/* Helper: "Hi, how can I help you?" — type a code, name or phone and press Enter */}
+        <div className="mb-5 rounded-2xl border-2 border-brand-200 bg-brand-50 p-3 dark:border-brand-800 dark:bg-brand-950/40">
+          <button type="button" onClick={() => navigate('/admin/helper')} className="flex w-full items-center gap-2 text-left">
+            <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-brand-600 text-white">
+              <Sparkles className="h-5 w-5" />
+            </span>
+            <span>
+              <span className="block text-sm font-bold text-slate-900 dark:text-white">Hi {user.fullName.split(' ')[0]}, how can I help you?</span>
+              <span className="block text-[11px] text-slate-500">Find a student or a task</span>
+            </span>
+          </button>
+          <form
+            className="relative mt-2"
+            onSubmit={(e) => {
+              e.preventDefault();
+              const q = ask.trim();
+              navigate(q ? `/admin/helper?tab=find&q=${encodeURIComponent(q)}` : '/admin/helper');
+              setAsk('');
+            }}
+          >
+            <Search className="pointer-events-none absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+            <input
+              value={ask}
+              onChange={(e) => setAsk(e.target.value)}
+              placeholder="SCLR code, name, phone…"
+              className="w-full rounded-xl border border-slate-300 bg-white py-2 pl-8 pr-2 text-sm outline-none focus:border-brand-500 dark:border-slate-600 dark:bg-slate-900"
+              aria-label="Ask the Helper"
+            />
+          </form>
         </div>
 
         {/* Exclusive Admin Sidebar Navigation Tree */}
