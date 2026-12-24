@@ -17,6 +17,8 @@ export default defineConfig({
       // The eSSL tests cover ScholarLogic-assigned E Numbers; production leaves this off
       BIOMETRIC_AUTO_ENUMBER: 'true',
       ESSL_DEVICE_HOST: '',
+      // Never call the paid AI service from tests: the built-in scorer is used instead
+      GEMINI_API_KEY: '',
     },
   },
 });

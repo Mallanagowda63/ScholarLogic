@@ -5,6 +5,10 @@ import { connectDB, disconnectDB } from '../src/config/db';
 import { seedDatabase } from '../src/scripts/seed';
 import { User } from '../src/models/User';
 import { Notification } from '../src/models/Notification';
+import { Student } from '../src/models/Student';
+import { Subject } from '../src/models/tracking/Subject';
+import { Batch } from '../src/models/tracking/Batch';
+import { StudentBatchAllocation } from '../src/models/tracking/StudentBatchAllocation';
 
 // Runs on the in-memory DB (see vitest.config.ts)
 describe('Trainer pushes a student to the placement team', () => {
@@ -28,6 +32,22 @@ describe('Trainer pushes a student to the placement team', () => {
     trainer = await login('trainer@scholarlogic.edu', 'Trainer@123');
     placement = await login('placement@scholarlogic.edu', 'Placement@123');
     student = await login('student@scholarlogic.edu', 'Student@123');
+    // Trainers see only students in batches they teach (f4f7de1): put the demo student in the demo trainer's batch
+    const trainerUser = await User.findOne({ email: 'trainer@scholarlogic.edu' });
+    const studentUser = await User.findOne({ email: 'student@scholarlogic.edu' });
+    const demo = await Student.findOne({ userId: studentUser!._id });
+    const subject = await Subject.create({ name: 'SQL', code: 'SQLREF', topics: [] });
+    const now = new Date();
+    const batch = await Batch.create({
+      batchCode: 'SQLREF-B01',
+      subjectId: subject._id,
+      trainerId: trainerUser!._id,
+      timing: '10-11 AM',
+      startDate: now,
+      expectedEndDate: new Date(now.getTime() + 30 * 86400000),
+      status: 'RUNNING',
+    });
+    await StudentBatchAllocation.create({ studentId: demo!._id, batchId: batch._id, subjectId: subject._id, startDate: now, status: 'ATTENDING' });
   });
   afterAll(async () => {
     await disconnectDB();

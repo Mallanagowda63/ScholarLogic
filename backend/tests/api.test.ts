@@ -61,13 +61,19 @@ describe('ScholarLogic End-to-End API Test Suite', () => {
   });
 
   it('4. LMS Module — Fetch Courses List (4 Seeded Initial Courses)', async () => {
+    // Staff see every LMS course
+    const admin = await request(app).post('/api/auth/login').send({ email: 'admin@scholarlogic.edu', password: 'Admin@123' });
+    const all = await request(app).get('/api/courses').set('Authorization', `Bearer ${admin.body.data.tokens.accessToken}`);
+    expect(all.status).toBe(200);
+    expect(all.body.success).toBe(true);
+    expect(all.body.data.courses.length).toBeGreaterThanOrEqual(4);
+
+    // A student sees only the LMS course of the course they joined; the demo student has not joined one yet
     const res = await request(app)
       .get('/api/courses')
       .set('Authorization', `Bearer ${studentToken}`);
-
     expect(res.status).toBe(200);
-    expect(res.body.success).toBe(true);
-    expect(res.body.data.courses.length).toBeGreaterThanOrEqual(4);
+    expect(res.body.data.courses.length).toBeLessThan(all.body.data.courses.length);
   });
 
   it('5. Exam Module — Get Assessment Exams List', async () => {
@@ -85,7 +91,13 @@ describe('ScholarLogic End-to-End API Test Suite', () => {
       .post('/api/resumes/analyze')
       .set('Authorization', `Bearer ${studentToken}`)
       .send({
-        resumeText: 'Experienced Python developer proficient in React, Express, MongoDB, REST APIs, and SQL.',
+        // The resume comes from the resume builder's fields (not pasted text)
+        data: {
+          fullName: 'Alex Morgan',
+          headline: 'Python Full Stack Developer',
+          summary: 'Experienced Python developer proficient in React, Express, MongoDB, REST APIs, and SQL.',
+          skills: ['Python', 'React', 'Express', 'MongoDB', 'REST APIs', 'SQL'],
+        },
         jobDescriptionText: 'Looking for a Python Full Stack Engineer with expertise in React, Node.js, and Cloud APIs.',
         jobTitle: 'Python Engineer',
         companyName: 'Tech Corp',
