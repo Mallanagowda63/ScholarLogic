@@ -1211,7 +1211,9 @@ router.post(
     if (sub.studentId && !new mongoose.Types.ObjectId(String(sub.studentId)).equals(studentId)) throw new AppError('This ID card answer belongs to another student', 409, 'OTHER_STUDENT');
     if (sub.form === 'NEW_STUDENT') {
       if (sub.status === 'SENT' || sub.status === 'ASSIGNED') throw new AppError('This answer already got its ID card number', 400, 'ALREADY_SENT');
-      const made = await createStudentFrom(sub, req.user?.userId);
+      const result = await createStudentFrom(sub, req.user?.userId);
+      if (result && 'sameName' in result) throw new AppError(`${sub.note}. Open Admin → ID Card Form to choose.`, 409, 'SAME_NAME');
+      const made = result || undefined;
       if (!['SENT', 'ASSIGNED'].includes(sub.status as string)) throw new AppError(sub.note || 'The ID card could not be given', 400, 'CREATE_FAILED');
       await applyPhotoToStudent(sub.studentId, sub.idCardPicUrl, true).catch(() => false);
       const linked = sub.studentId && !new mongoose.Types.ObjectId(String(sub.studentId)).equals(studentId) ? new mongoose.Types.ObjectId(String(sub.studentId)) : undefined;

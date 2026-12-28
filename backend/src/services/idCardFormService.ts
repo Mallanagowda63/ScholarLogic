@@ -143,21 +143,26 @@ async function saveContactDetails(student: any, email: string, phone: string) {
 }
 
 /** Emails the student their login and records it on the answer. Used automatically and by the admin "Send" button. */
-export async function sendLoginFor(sub: IIdCardSubmission, studentMongoId: string, byUserId?: string) {
+export async function sendLoginFor(sub: IIdCardSubmission, studentMongoId: string, byUserId?: string, opts: { to?: string } = {}) {
   const student: any = await Student.findById(studentMongoId)
     .select('studentId biometricId phone userId loginSharedAt +loginPassword')
     .populate('userId', 'fullName email isActive');
   if (!student?.userId) throw new Error('Student or their login account not found');
   if (student.userId.isActive === false) throw new Error('This student’s login is switched off');
-  if (!EMAIL_RE.test(sub.email)) throw new Error('The email on the form is not a valid address');
   await saveContactDetails(student, sub.email, sub.phone);
+  // Goes to the email the student is registered with in ScholarLogic; the form's email only when the profile has
+  // no real one (it was just saved there above), or the email an admin typed when verifying
+  const registered: any = await User.findById(student.userId._id).select('email').lean();
+  const regEmail = String(registered?.email || '').toLowerCase();
+  const to = EMAIL_RE.test(String(opts.to || '')) ? String(opts.to).toLowerCase() : EMAIL_RE.test(regEmail) && !isPlaceholderEmail(regEmail) ? regEmail : sub.email;
+  if (!EMAIL_RE.test(to)) throw new Error('The student has no valid email address (neither in ScholarLogic nor on the form)');
   const password = await passwordFor(student);
   const loginId = student.biometricId || student.studentId;
   sub.studentId = student._id;
   sub.loginId = loginId;
   if (byUserId) sub.reviewedById = new mongoose.Types.ObjectId(byUserId);
   try {
-    await emailService.sendLoginCredentialsEmail(sub.email, student.userId.fullName || sub.name, loginId, password, siteUrl());
+    await emailService.sendLoginCredentialsEmail(to, student.userId.fullName || sub.name, loginId, password, siteUrl());
   } catch (err: any) {
     sub.status = 'EMAIL_FAILED';
     sub.note = `Email could not be sent: ${String(err?.message || err).slice(0, 200)}`;
@@ -166,9 +171,9 @@ export async function sendLoginFor(sub: IIdCardSubmission, studentMongoId: strin
   }
   const at = new Date();
   sub.status = 'SENT';
-  sub.emailedTo = sub.email;
+  sub.emailedTo = to;
   sub.emailedAt = at;
-  sub.note = byUserId ? `Sent after admin review to ${sub.email}` : `Sent automatically to ${sub.email}`;
+  sub.note = byUserId ? `Sent after admin review to ${to}` : `Sent automatically to ${to}`;
   await sub.save();
   await Student.updateOne({ _id: student._id }, { $set: { loginSharedAt: at }, $unset: { idCardPending: 1 } });
   await AuditLog.create({
@@ -176,7 +181,7 @@ export async function sendLoginFor(sub: IIdCardSubmission, studentMongoId: strin
     userRole: byUserId ? 'ADMIN' : 'SYSTEM',
     action: 'STUDENT_LOGIN_SHARED',
     resource: 'STUDENT',
-    metadata: { via: 'ID_CARD_FORM', studentId: student.studentId, to: sub.email, automatic: !byUserId },
+    metadata: { via: 'ID_CARD_FORM', studentId: student.studentId, to, automatic: !byUserId },
   }).catch(() => undefined);
 }
 
@@ -251,7 +256,38 @@ export async function pendingRegistrationFor(email: string, phone: string) {
  * New-student form: create the student with the next SCLR code (login ID = Student ID = machine code) and
  * email the login. Skipped when the email or phone already belongs to a student (they get "Needs review").
  */
-export async function createStudentFrom(sub: IIdCardSubmission, byUserId?: string): Promise<{ code: string; password: string } | void> {
+export type SameNameCandidate = { _id: string; studentId: string; fullName: string; phone: string; email: string; course: string };
+const plainName = (n: string) => String(n || '').toLowerCase().replace(/[^a-z\s]/g, ' ').split(/\s+/).filter(Boolean).sort().join(' ');
+
+/** Students without an ID card whose name is the same as on the form (word order, dots and case ignored) */
+export async function sameNameWithoutCard(name: string, exceptId?: string): Promise<SameNameCandidate[]> {
+  const key = plainName(name);
+  if (!key) return [];
+  const words = key.split(' ').filter((w) => w.length >= 3);
+  if (!words.length) return [];
+  const re = new RegExp(words.map((w) => `(?=.*${w})`).join(''), 'i');
+  const users: any[] = await User.find({ role: 'STUDENT', fullName: re }).select('fullName email').limit(30).lean();
+  const out: SameNameCandidate[] = [];
+  for (const u of users) {
+    if (plainName(u.fullName) !== key) continue;
+    const st: any = await Student.findOne({ userId: u._id }).select('studentId biometricId phone enrollment.courseId').populate('enrollment.courseId', 'name').lean();
+    if (!st || String(st._id) === String(exceptId || '')) continue;
+    if ([st.studentId, st.biometricId].some((c: any) => /^SCLR\d+$/i.test(String(c || '')))) continue;
+    out.push({ _id: String(st._id), studentId: st.studentId, fullName: u.fullName, phone: st.phone || '', email: isPlaceholderEmail(u.email) ? '' : u.email, course: st.enrollment?.courseId?.name || '' });
+  }
+  return out;
+}
+
+/**
+ * opts.sameAs: the admin chose an existing student (same name, no ID card) → that student gets the ID card.
+ * opts.allowNew: the admin confirmed it is a different person with the same name → a new student is created.
+ * Without either, a same-name student without an ID card stops the verify and is returned for the admin to choose.
+ */
+export async function createStudentFrom(
+  sub: IIdCardSubmission,
+  byUserId?: string,
+  opts: { sameAs?: string; allowNew?: boolean } = {}
+): Promise<{ code: string; password: string } | { sameName: SameNameCandidate[] } | void> {
   if (!sub.name.trim()) {
     sub.note = 'No name on the form';
     await sub.save();
@@ -295,6 +331,29 @@ export async function createStudentFrom(sub: IIdCardSubmission, byUserId?: strin
       : `Already in ScholarLogic${who ? ` as ${who.studentId}, who already has an ID card` : ''} with this ${sameEmail ? 'email' : 'phone'}: no new student created`;
     await sub.save();
     return;
+  }
+  // Same student already in ScholarLogic under a different email and phone (e.g. added from the class sheet):
+  // never make a second one without the admin saying so
+  if (opts.sameAs) {
+    if (!mongoose.isValidObjectId(opts.sameAs) || !(await Student.exists({ _id: opts.sameAs }))) {
+      sub.note = 'The chosen student was not found';
+      await sub.save();
+      return;
+    }
+    if (await hasIdCard(opts.sameAs)) {
+      sub.note = 'The chosen student already has an ID card: no second card given';
+      await sub.save();
+      return;
+    }
+    return assignCodeToStudent(sub, opts.sameAs, byUserId);
+  }
+  if (!opts.allowNew) {
+    const sameName = await sameNameWithoutCard(sub.name);
+    if (sameName.length) {
+      sub.note = `Same name as ${sameName.map((c) => `${c.fullName} (${c.studentId})`).join(', ')}, who has no ID card yet: choose whether this is the same student`.slice(0, 500);
+      await sub.save();
+      return { sameName };
+    }
   }
   // The same person may also have filled the registration form, still waiting for verification:
   // make ONE student from both answers and close that registration, so verifying it later can't add a second one
@@ -373,11 +432,12 @@ export async function createStudentFrom(sub: IIdCardSubmission, byUserId?: strin
     resource: 'STUDENT',
     metadata: { via: 'ID_CARD_FORM', studentId: code, name: sub.name, course: course?.name || sub.course, registrationId: reg?._id },
   }).catch(() => undefined);
-  await markWaitingForMachine(
+  await giveLoginNow(
     sub,
     created.student._id,
     code,
-    `Verified; new student ${code} created${course?.name ? ` (${course.name})` : ''}${reg ? '; their registration-form answer is linked (no second student)' : ''}`
+    `Verified; new student ${code} created${course?.name ? ` (${course.name})` : ''}${reg ? '; their registration-form answer is linked (no second student)' : ''}`,
+    byUserId
   );
   return { code, password };
 }
@@ -388,12 +448,89 @@ export async function hasIdCard(studentMongoId: any): Promise<boolean> {
   return !!s && [s.studentId, s.biometricId].some((c: any) => /^SCLR\d+$/i.test(String(c || '')));
 }
 
-/** ID card given: the login waits until the card (this code) is enrolled on the eSSL machine */
-async function markWaitingForMachine(sub: IIdCardSubmission, studentMongoId: any, code: string, what: string) {
+const numberIn = (v: string) => {
+  const m = /(\d+(?:\.\d+)?)/.exec(String(v || ''));
+  const n = m ? Number(m[1]) : NaN;
+  return Number.isFinite(n) ? n : NaN;
+};
+// Values the profile starts with before anyone typed real ones (see the Student model defaults)
+const DEFAULT_MARKS = { tenthPercentage: 90, twelfthPercentage: 88, cgpa: 8.5 } as const;
+
+/**
+ * Copy what the student wrote on the ID card form into their profile: fills empty fields (and the built-in
+ * starting values such as 90 % / 88 % / CGPA 8.5 / B.Tech), never overwrites details someone already entered.
+ * Returns the fields that were filled.
+ */
+export async function mergeFormDetails(sub: IIdCardSubmission, studentMongoId: any, byUserId?: string): Promise<string[]> {
+  const student: any = await Student.findById(studentMongoId).select('phone college degree branch gender dateOfBirth address tenthPercentage twelfthPercentage cgpa enrollment userId').populate('userId', 'email');
+  if (!student) return [];
+  if (student.userId) await saveContactDetails(student, sub.email, sub.phone);
+  // "Email address" / "mail id" questions are never an address, college or place
+  const a = (sub.answers || []).filter((x) => !/e-?\s*mail|mail\s*id/i.test(x.question));
+  const set: Record<string, unknown> = {};
+  const fillText = (field: string, value: string, replaceable: string[] = []) => {
+    const v = String(value || '').trim().slice(0, 200);
+    const now = String(student[field] || '').trim();
+    if (v && (!now || replaceable.includes(now))) set[field] = v;
+  };
+  const fillMark = (field: keyof typeof DEFAULT_MARKS, raw: string, max: number) => {
+    const n = numberIn(raw);
+    if (!Number.isFinite(n) || n <= 0 || n > max) return;
+    const now = student[field];
+    if (now === undefined || now === null || now === DEFAULT_MARKS[field]) set[field] = n;
+  };
+  fillText('degree', sub.education, ['B.Tech']);
+  fillText('college', answerFor(a, /college|university|institute/i));
+  fillText('branch', answerFor(a, /branch|stream|specialization/i));
+  fillText('gender', answerFor(a, /gender|\bsex\b/i));
+  fillText('dateOfBirth', answerFor(a, /birth|\bdob\b/i));
+  fillText('address', answerFor(a, /location|address|\bcity\b|place/i));
+  fillMark('tenthPercentage', sub.tenthPercentage, 100);
+  fillMark('twelfthPercentage', sub.twelfthPercentage, 100);
+  fillMark('cgpa', answerFor(a, /cgpa|degree.*(marks|percent)/i), 100);
+  if (!student.enrollment?.courseId && sub.course) {
+    const course: any = await mapCourse(sub.course);
+    if (course?._id) set['enrollment.courseId'] = course._id;
+  }
+  const filled = Object.keys(set).map((k) => (k === 'enrollment.courseId' ? 'course' : k));
+  if (filled.length) {
+    await Student.updateOne({ _id: student._id }, { $set: set });
+    await AuditLog.create({
+      userId: byUserId,
+      userRole: byUserId ? 'ADMIN' : 'SYSTEM',
+      action: 'STUDENT_DETAILS_FROM_ID_CARD_FORM',
+      resource: 'STUDENT',
+      metadata: { via: 'ID_CARD_FORM', studentMongoId: String(student._id), submissionId: String(sub._id), filled },
+    }).catch(() => undefined);
+  }
+  return filled;
+}
+
+/**
+ * Verified: the form's details go into the profile and the login (ID card number + password) is emailed now to the
+ * student's registered email. If it can't be sent (login switched off, email refused) the answer waits and the
+ * server tries again by itself every few minutes.
+ */
+async function giveLoginNow(sub: IIdCardSubmission, studentMongoId: any, code: string, what: string, byUserId?: string, to?: string) {
+  sub.studentId = studentMongoId;
+  sub.loginId = code;
+  const filled = await mergeFormDetails(sub, studentMongoId, byUserId).catch(() => [] as string[]);
+  const added = filled.length ? `; form details added: ${filled.join(', ')}` : '';
+  try {
+    await sendLoginFor(sub, String(studentMongoId), byUserId, { to });
+    sub.note = `${what}${added}. Login emailed to ${sub.emailedTo}.`.slice(0, 500);
+    await sub.save();
+  } catch (err: any) {
+    await markWaitingForMachine(sub, studentMongoId, code, `${what}${added}`, String(err?.message || err));
+  }
+}
+
+/** ID card given but the login email could not go out yet: it waits and is tried again every few minutes */
+async function markWaitingForMachine(sub: IIdCardSubmission, studentMongoId: any, code: string, what: string, reason: string) {
   sub.studentId = studentMongoId;
   sub.loginId = code;
   sub.status = 'ASSIGNED';
-  sub.note = `${what}. The login is emailed to ${sub.email} by itself once ${code} is on the eSSL machine.`;
+  sub.note = `${what}. Login NOT emailed yet: ${reason}. It is tried again by itself; or press "Send login now".`.slice(0, 500);
   await sub.save();
   await Student.updateOne({ _id: studentMongoId }, { $set: { idCardPending: { code, assignedAt: new Date(), submissionId: sub._id } } });
 }
@@ -431,38 +568,33 @@ async function assignCodeToStudent(sub: IIdCardSubmission, studentMongoId: any, 
     resource: 'STUDENT',
     metadata: { via: 'ID_CARD_FORM', from: before, to: code, name: student.userId.fullName },
   }).catch(() => undefined);
-  await markWaitingForMachine(sub, student._id, code, `Verified; ID card ${code} given to ${student.userId.fullName} (was ${before})`);
+  await giveLoginNow(sub, student._id, code, `Verified; ID card ${code} given to ${student.userId.fullName} (was ${before})`, byUserId);
   return { code, password };
 }
 
 /**
- * Students waiting for their ID card on the eSSL machine: as soon as the machine lists their code,
- * their login (ID card number + password) is emailed. Runs every few minutes.
+ * Verified students whose login email could not go out yet (e.g. their login was switched off, or the email
+ * service refused): tried again every few minutes. Since 2026-12-28 this no longer waits for the eSSL machine.
  */
 export async function sendLoginsForCardsOnMachine(): Promise<number> {
-  const waiting: any[] = await Student.find({ 'idCardPending.code': { $exists: true } }).select('idCardPending').lean();
+  const waiting: any[] = await Student.find({ 'idCardPending.code': { $exists: true } }).select('idCardPending userId').populate('userId', 'isActive').lean();
   let sent = 0;
   for (const s of waiting) {
-    const code = String(s.idCardPending.code || '');
-    const onMachine = await BiometricDeviceUser.exists({ pin: { $in: [code, code.toUpperCase(), code.toLowerCase()] } });
-    if (!onMachine) continue;
+    if (s.userId?.isActive === false) continue; // switched off by an admin: nothing to send until it is on again
     const sub = s.idCardPending.submissionId ? await IdCardSubmission.findById(s.idCardPending.submissionId) : null;
     if (!sub) {
-      await Student.updateOne({ _id: s._id }, { $unset: { idCardPending: 1 }, $set: { idCardOnMachineAt: new Date() } });
+      await Student.updateOne({ _id: s._id }, { $unset: { idCardPending: 1 } });
       continue;
     }
-    await Student.updateOne({ _id: s._id }, { $set: { idCardOnMachineAt: new Date() } });
     try {
       await sendLoginFor(sub, String(s._id));
-      sub.note = `ID card ${code} is on the eSSL machine; login emailed to ${sub.emailedTo}`;
-      await sub.save();
       sent++;
     } catch {
-      /* EMAIL_FAILED with the reason is saved on the answer; it is tried again next round */
+      /* the reason is saved on the answer; tried again next round */
       await Student.updateOne({ _id: s._id }, { $set: { idCardPending: s.idCardPending } });
     }
   }
-  if (sent) console.log(`🪪 ${sent} ID card login(s) emailed (card now on the eSSL machine)`);
+  if (sent) console.log(`🪪 ${sent} ID card login(s) emailed (verified earlier, could not be sent then)`);
   return sent;
 }
 
@@ -502,6 +634,11 @@ async function precheckNewStudent(sub: IIdCardSubmission) {
   } else if (sameEmail && sameEmail.role !== 'STUDENT') {
     problems.push('this email belongs to a staff account');
   } else if (!problems.length) {
+    const sameName = await sameNameWithoutCard(sub.name);
+    if (sameName.length) {
+      sub.note = `Maybe already in ScholarLogic: same name as ${sameName.map((c) => `${c.fullName} (${c.studentId})`).join(', ')}, without an ID card. When you verify, choose if it is the same student.`.slice(0, 500);
+      return sub.save();
+    }
     const reg: any = await pendingRegistrationFor(sub.email, sub.phone);
     if (reg) {
       sub.note = `Also filled the registration form as "${reg.fullName}" (${reg.submittedAt.toISOString().slice(0, 10)}), not verified yet. Verifying here makes ONE student from both forms and closes that registration.`;

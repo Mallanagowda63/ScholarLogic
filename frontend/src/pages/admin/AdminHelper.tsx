@@ -648,7 +648,7 @@ export const AdminHelperStudent: React.FC = () => {
         <Box id="idcard" icon={IdCard} title="ID card form">
           {s.idCardPending && (
             <p className="mb-2 rounded-xl bg-amber-50 p-3 text-amber-900 dark:bg-amber-950/40 dark:text-amber-200">
-              ID card {s.idCardPending.code} given on {day(s.idCardPending.assignedAt)}. Login is emailed once the card is on the eSSL machine.
+              ID card {s.idCardPending.code} given on {day(s.idCardPending.assignedAt)}. Login not emailed yet (see the ID Card Form page for why); it is tried again by itself.
             </p>
           )}
           {d.idCardForms.length === 0 && <p className="text-slate-500">No ID card form answer found for this student.</p>}

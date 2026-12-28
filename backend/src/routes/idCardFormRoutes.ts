@@ -88,7 +88,7 @@ router.post(
     const email = String(req.body?.email || '').trim().toLowerCase();
     if (email) sub.email = email;
     try {
-      await sendLoginFor(sub, studentId, req.user?.userId);
+      await sendLoginFor(sub, studentId, req.user?.userId, { to: email || undefined });
     } catch (err: any) {
       throw new AppError(String(err?.message || err), 400, 'SEND_FAILED');
     }
@@ -110,11 +110,29 @@ router.post(
     if (email) sub.email = email;
     const name = String(req.body?.name || '').trim();
     if (name) sub.name = name;
-    const made = await createStudentFrom(sub, req.user?.userId);
+    const made = await createStudentFrom(sub, req.user?.userId, {
+      sameAs: req.body?.sameAs ? String(req.body.sameAs) : undefined,
+      allowNew: req.body?.allowNew === true,
+    });
+    // A student with the same name and no ID card is already in ScholarLogic: the admin chooses first
+    if (made && 'sameName' in made) {
+      res.json({ success: true, message: sub.note, data: { needsChoice: true, candidates: made.sameName } });
+      return;
+    }
     // createStudentFrom updates the status on the same document
     if (!['SENT', 'ASSIGNED'].includes(sub.status as string)) throw new AppError(sub.note || 'The ID card could not be given', 400, 'CREATE_FAILED');
     await applyPhotoToStudent(sub.studentId, sub.idCardPicUrl, true).catch(() => false);
-    res.json({ success: true, message: sub.note, data: { submission: { status: sub.status, note: sub.note, loginId: sub.loginId }, idCardNumber: made?.code || sub.loginId, password: made?.password || '', emailedTo: sub.emailedTo } });
+    res.json({
+      success: true,
+      message: sub.note,
+      data: {
+        submission: { status: sub.status, note: sub.note, loginId: sub.loginId },
+        idCardNumber: (made as any)?.code || sub.loginId,
+        password: (made as any)?.password || '',
+        emailed: (sub.status as string) === 'SENT',
+        emailedTo: sub.emailedTo,
+      },
+    });
   })
 );
 

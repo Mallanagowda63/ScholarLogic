@@ -45,7 +45,7 @@ interface StudentOption {
 
 const STATUS: Record<Status, { label: string; cls: string }> = {
   SENT: { label: 'Login emailed', cls: 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-300' },
-  ASSIGNED: { label: 'Waiting for eSSL machine', cls: 'bg-sky-50 text-sky-700 dark:bg-sky-950/40 dark:text-sky-300' },
+  ASSIGNED: { label: 'Login not sent yet', cls: 'bg-sky-50 text-sky-700 dark:bg-sky-950/40 dark:text-sky-300' },
   NEEDS_REVIEW: { label: 'Needs review', cls: 'bg-amber-50 text-amber-800 dark:bg-amber-950/40 dark:text-amber-300' },
   EMAIL_FAILED: { label: 'Email failed', cls: 'bg-rose-50 text-rose-700 dark:bg-rose-950/40 dark:text-rose-300' },
   DUPLICATE: { label: 'Filled again', cls: 'bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300' },
@@ -65,7 +65,9 @@ export const AdminIdCardForm: React.FC = () => {
   const [formFilter, setFormFilter] = useState<FormKind | 'BOTH'>('NEW_STUDENT');
   const [newName, setNewName] = useState('');
   const [nextCode, setNextCode] = useState('');
-  const [issued, setIssued] = useState<{ name: string; code: string; password: string; email: string; was?: string } | null>(null);
+  const [issued, setIssued] = useState<{ name: string; code: string; password: string; email: string; was?: string; emailed: boolean; note: string } | null>(null);
+  // Same name, no ID card, already in ScholarLogic: the admin says if it is the same student
+  const [sameName, setSameName] = useState<{ _id: string; studentId: string; fullName: string; phone: string; email: string; course: string }[] | null>(null);
   const [tab, setTab] = useState<Status | 'TODO' | 'ALL'>('ALL');
   const [q, setQ] = useState('');
   const [syncing, setSyncing] = useState(false);
@@ -105,6 +107,7 @@ export const AdminIdCardForm: React.FC = () => {
 
   const openReview = (a: Answer) => {
     setReview(a);
+    setSameName(null);
     setPickId(a.student?._id || '');
     setPickQ(a.idCardCode || a.name);
     setEmail(a.email);
@@ -140,18 +143,26 @@ export const AdminIdCardForm: React.FC = () => {
   };
 
   // New-student answer: create the student with the next SCLR code and email the login
-  const createStudent = async () => {
+  const createStudent = async (choice: { sameAs?: string; allowNew?: boolean } = {}) => {
     if (!review) return;
     setBusy(true);
     try {
-      const res: any = await api.post(`/admin/id-card-form/${review._id}/create`, { email: email.trim(), name: newName.trim() });
+      const res: any = await api.post(`/admin/id-card-form/${review._id}/create`, { email: email.trim(), name: newName.trim(), ...choice });
+      if (res.data?.needsChoice) {
+        setSameName(res.data.candidates || []);
+        return;
+      }
+      const chosen = choice.sameAs ? (sameName || []).find((c) => c._id === choice.sameAs) : undefined;
       setIssued({
-        name: newName.trim(),
+        name: chosen?.fullName || newName.trim(),
         code: res.data.idCardNumber,
         password: res.data.password,
-        email: email.trim(),
-        was: review.student?.studentId,
+        email: res.data.emailedTo || email.trim(),
+        was: chosen?.studentId || review.student?.studentId,
+        emailed: !!res.data.emailed,
+        note: res.data.submission?.note || res.message || '',
       });
+      setSameName(null);
       setReview(null);
       await load();
     } catch (e: any) {
@@ -161,7 +172,7 @@ export const AdminIdCardForm: React.FC = () => {
     }
   };
 
-  // ID card given but not on the eSSL machine yet: email the login now anyway
+  // ID card given but the login email could not go out at verify: try again now
   const sendLoginNow = async (a: Answer) => {
     setBusy(true);
     try {
@@ -237,7 +248,7 @@ export const AdminIdCardForm: React.FC = () => {
   const tabs: { k: typeof tab; label: string }[] = [
     { k: 'ALL', label: 'All' },
     { k: 'TODO', label: 'To check' },
-    { k: 'ASSIGNED', label: 'Waiting for eSSL machine' },
+    { k: 'ASSIGNED', label: 'Login not sent yet' },
     { k: 'SENT', label: 'Login emailed' },
     { k: 'DUPLICATE', label: 'Filled again' },
     { k: 'IGNORED', label: 'Dismissed' },
@@ -247,7 +258,7 @@ export const AdminIdCardForm: React.FC = () => {
     <div className="space-y-5 pb-12">
       <PageHeader
         title="ID Card Form"
-        subtitle="ID card form answers. After you verify one, the student gets the next SCLR ID card number; their login is emailed by itself once that card is on the eSSL machine."
+        subtitle="ID card form answers. When you verify one, the student gets the next SCLR ID card number, the form details go into their profile, and their login is emailed to their registered email straight away."
         action={
           <button type="button" className={primaryBtn} onClick={sync} disabled={syncing || !connected?.length}>
             <RefreshCw className={`h-4 w-4 ${syncing ? 'animate-spin' : ''}`} /> {syncing ? 'Checking…' : 'Check form now'}
@@ -379,7 +390,7 @@ export const AdminIdCardForm: React.FC = () => {
                           <Trash2 className="h-4 w-4" />
                         </button>
                         {a.status === 'ASSIGNED' ? (
-                          <button type="button" className={`${secondaryBtn} !px-2.5 !py-1 text-xs`} disabled={busy} onClick={() => sendLoginNow(a)} title="Don't wait for the eSSL machine: email the login now">
+                          <button type="button" className={`${secondaryBtn} !px-2.5 !py-1 text-xs`} disabled={busy} onClick={() => sendLoginNow(a)} title="Try emailing the login again now">
                             <Mail className="h-3.5 w-3.5" /> Send login now
                           </button>
                         ) : a.status === 'SENT' || a.status === 'DUPLICATE' ? (
@@ -455,8 +466,31 @@ export const AdminIdCardForm: React.FC = () => {
             </div>
           </div>
           <p className="pt-3 text-xs text-slate-500">
-            Nothing is sent when you verify. Add this number to the eSSL machine; once the machine has it, the student gets their Login ID and password by email automatically.
+            When you verify, the login (ID card number + password) is emailed to the student's registered email straight away, and the form details are added to their profile. Also add this number to the eSSL machine for attendance.
           </p>
+          {sameName && sameName.length > 0 && (
+            <div className="mt-3 rounded-xl border border-amber-300 bg-amber-50 p-3 text-sm dark:border-amber-800 dark:bg-amber-950/40">
+              <p className="font-bold text-amber-900 dark:text-amber-200">Already in ScholarLogic with the same name, without an ID card. Is this the same student?</p>
+              <ul className="mt-2 space-y-2">
+                {sameName.map((c) => (
+                  <li key={c._id} className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-white p-2 dark:bg-slate-900">
+                    <span className="text-xs text-slate-700 dark:text-slate-300">
+                      <b className="text-slate-900 dark:text-white">{c.fullName}</b> · {c.studentId}
+                      {c.course ? ` · ${c.course}` : ''}
+                      {c.phone ? ` · ${c.phone}` : ''}
+                      {c.email ? ` · ${c.email}` : ''}
+                    </span>
+                    <button type="button" className={`${primaryBtn} !px-2.5 !py-1 text-xs`} disabled={busy} onClick={() => createStudent({ sameAs: c._id })}>
+                      Same student: give them {nextCode || 'the ID card'}
+                    </button>
+                  </li>
+                ))}
+              </ul>
+              <button type="button" className={`${secondaryBtn} mt-2 !px-2.5 !py-1 text-xs`} disabled={busy} onClick={() => createStudent({ allowNew: true })}>
+                Different person: create a new student
+              </button>
+            </div>
+          )}
           <div className="flex flex-wrap justify-end gap-2 pt-4">
             <button type="button" className={`${secondaryBtn} mr-auto`} disabled={busy} onClick={() => dismiss(review)}>
               <XCircle className="h-4 w-4" /> Reject
@@ -464,7 +498,7 @@ export const AdminIdCardForm: React.FC = () => {
             <button type="button" className={secondaryBtn} disabled={busy} onClick={() => setReview(null)}>
               Cancel
             </button>
-            <button type="button" className={primaryBtn} disabled={busy || !newName.trim() || !/^[^\s@]+@[^\s@]+\.[a-z]{2,}$/i.test(email.trim())} onClick={createStudent}>
+            <button type="button" className={primaryBtn} disabled={busy || !!sameName?.length || !newName.trim() || !/^[^\s@]+@[^\s@]+\.[a-z]{2,}$/i.test(email.trim())} onClick={() => createStudent()}>
               <ShieldCheck className="h-4 w-4" /> {busy ? 'Saving…' : `Verify & give ${nextCode || 'ID card'}`}
             </button>
           </div>
@@ -477,7 +511,7 @@ export const AdminIdCardForm: React.FC = () => {
             <span className="mx-auto flex h-14 w-14 items-center justify-center rounded-full bg-gradient-to-br from-emerald-400 to-emerald-600 text-white shadow-lg shadow-emerald-500/30">
               <BadgeCheck className="h-8 w-8" />
             </span>
-            <p className="mt-3 text-sm text-slate-600 dark:text-slate-300">Print this number on the ID card and add it to the eSSL machine.</p>
+            <p className="mt-3 text-sm text-slate-600 dark:text-slate-300">Print this number on the ID card and add it to the eSSL machine for attendance.</p>
           </div>
           <div className="mt-4 grid grid-cols-2 gap-3">
             <div className="rounded-2xl bg-brand-50 p-4 text-center dark:bg-brand-950/40">
@@ -489,9 +523,15 @@ export const AdminIdCardForm: React.FC = () => {
               <p className="mt-1 font-mono text-xl font-black text-indigo-700 dark:text-indigo-300">{issued.password || '—'}</p>
             </div>
           </div>
-          <p className="mt-3 rounded-xl bg-sky-50 p-3 text-center text-xs font-semibold text-sky-800 dark:bg-sky-950/40 dark:text-sky-300">
-            Not emailed yet. When {issued.code} shows up on the eSSL machine, the login goes to {issued.email} by itself. To send it earlier, press “Send login now” in the list.
-          </p>
+          {issued.emailed ? (
+            <p className="mt-3 rounded-xl bg-emerald-50 p-3 text-center text-xs font-semibold text-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-300">
+              Login emailed to {issued.email}.
+            </p>
+          ) : (
+            <p className="mt-3 rounded-xl bg-amber-50 p-3 text-center text-xs font-semibold text-amber-800 dark:bg-amber-950/40 dark:text-amber-300">
+              {issued.note || 'Login not emailed yet.'}
+            </p>
+          )}
           <div className="flex justify-end gap-2 pt-4">
             <button
               type="button"
