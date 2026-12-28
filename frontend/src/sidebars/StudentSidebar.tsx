@@ -24,7 +24,7 @@ export const StudentSidebar: React.FC = () => {
   if (!user) return null;
 
   return (
-    <aside className="w-64 shrink-0 border-r border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 min-h-[calc(100vh-4rem)] p-4 flex flex-col justify-between overflow-y-auto">
+    <aside className="w-64 shrink-0 border-r border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 min-h-[calc(100vh-3.75rem)] p-4 flex flex-col justify-between overflow-y-auto">
       <div>
         {/* Student Profile Card */}
         <div className="mb-6 p-4 rounded-2xl bg-gradient-to-br from-brand-600 to-indigo-700 text-white shadow-xl shadow-brand-500/20">

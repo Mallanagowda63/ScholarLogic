@@ -1,15 +1,27 @@
 import React, { useState, useEffect } from 'react';
 import { COURSES_PAGE_URL } from '../config/siteLinks';
 import { UserAvatar } from './UserAvatar';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, NavLink, useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { useTheme } from '../context/ThemeContext';
-import { Sun, Moon, Bell, LogOut, User, ShieldCheck, Calendar, Briefcase, Clock } from 'lucide-react';
+import { Sun, Moon, Bell, LogOut, User, ShieldCheck, Calendar, Briefcase, Clock, ChevronDown, Globe, CalendarDays } from 'lucide-react';
 import { api } from '../services/api';
 import { NotificationItem } from '../types';
 import { Badge } from './Badge';
 
 type NotificationTab = 'alerts' | 'assessments' | 'placement';
+
+const ROLE_LABEL: Record<string, string> = {
+  SUPER_ADMIN: 'Super admin',
+  ADMIN: 'Admin',
+  TRAINER: 'Trainer',
+  PLACEMENT_MANAGER: 'Placement team',
+  STUDENT: 'Student',
+};
+const PANEL_TITLE: Record<string, string> = { admin: 'Admin Panel', trainer: 'Trainer Panel', placement: 'Placement Panel', student: 'Student Portal' };
+// Same small square buttons for theme and bell
+const ICON_BTN =
+  'relative flex h-8 w-8 items-center justify-center rounded-lg text-slate-500 dark:text-slate-400 hover:bg-white hover:text-slate-900 hover:shadow-sm dark:hover:bg-slate-700 dark:hover:text-white transition-all';
 
 export const Navbar: React.FC<{ isDashboard?: boolean }> = ({ isDashboard = false }) => {
   const { user, studentProfile, logout } = useAuth();
@@ -24,6 +36,12 @@ export const Navbar: React.FC<{ isDashboard?: boolean }> = ({ isDashboard = fals
   const [upcomingExams, setUpcomingExams] = useState<any[]>([]);
   const [placementDrive, setPlacementDrive] = useState<any>(null);
   const isStudent = user?.role === 'STUDENT';
+  const { pathname } = useLocation();
+  // Inside a logged-in panel: no website links in the middle (they move to the profile menu)
+  const panel = user ? (/^\/(admin|trainer|placement|student)(\/|$)/.exec(pathname)?.[1] || '') : '';
+  const inPanel = isDashboard || !!panel;
+  const today = new Date().toLocaleDateString('en-IN', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' });
+  const firstName = (user?.fullName || '').split(' ')[0];
 
   // Refresh student assessments & placement status each time the bell panel opens
   useEffect(() => {
@@ -99,61 +117,81 @@ export const Navbar: React.FC<{ isDashboard?: boolean }> = ({ isDashboard = fals
   };
 
   return (
-    <header className="sticky top-0 z-40 w-full border-b border-slate-200 dark:border-slate-800 bg-white/90 dark:bg-slate-900/90 backdrop-blur-md">
-      <div className="mx-auto flex h-16 max-w-7xl items-center justify-between px-4 sm:px-6 lg:px-8">
-        
-        {/* Brand Logo */}
-        <div className="flex items-center gap-3">
-          <Link to="/" className="flex items-center group">
+    <header className="sticky top-0 z-40 w-full border-b border-slate-200/80 dark:border-slate-800 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md">
+      {/* Thin brand line on top */}
+      <div className="h-0.5 w-full bg-gradient-to-r from-brand-500 via-indigo-500 to-emerald-400" />
+      <div className={`flex h-14 items-center justify-between gap-4 ${inPanel ? 'px-4 lg:px-6' : 'mx-auto max-w-7xl px-4 sm:px-6 lg:px-8'}`}>
+        {/* Brand */}
+        <div className="flex min-w-0 items-center gap-3">
+          <Link to={user ? getDashboardPath() : '/'} className="flex shrink-0 items-center group" title="ScholarLogic">
             <img
               src="/logo.png"
               alt="ScholarLogic — Experience The Commitment"
-              className="h-10 sm:h-11 w-auto shrink-0 group-hover:scale-105 transition-transform dark:brightness-0 dark:invert"
+              className="h-9 w-auto shrink-0 transition-transform group-hover:scale-105 dark:brightness-0 dark:invert"
             />
           </Link>
+          {inPanel && panel && (
+            <span className="hidden sm:inline-flex items-center rounded-md border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+              {PANEL_TITLE[panel]}
+            </span>
+          )}
         </div>
 
-        {/* Public Navigation Links */}
-        {!isDashboard && (
-          <nav className="hidden md:flex items-center gap-8 text-sm font-medium text-slate-600 dark:text-slate-300">
-            <Link to="/" className="hover:text-brand-600 dark:hover:text-brand-400 transition-colors">Home</Link>
-            <a href={COURSES_PAGE_URL} className="hover:text-brand-600 dark:hover:text-brand-400 transition-colors">Courses</a>
-            <Link to="/placement" className="hover:text-brand-600 dark:hover:text-brand-400 transition-colors">Placement Drive</Link>
-            <Link to="/about" className="hover:text-brand-600 dark:hover:text-brand-400 transition-colors">About Us</Link>
+        {/* Middle: website links on public pages; today's date inside a panel */}
+        {inPanel ? (
+          <div className="hidden md:flex items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
+            <CalendarDays className="h-4 w-4 text-brand-500" />
+            <span className="font-medium">{today}</span>
+            {firstName && <span className="text-slate-400">· Hi {firstName} 👋</span>}
+          </div>
+        ) : (
+          <nav className="hidden md:flex items-center gap-1 rounded-xl bg-slate-100/80 dark:bg-slate-800/60 p-1 text-sm font-medium">
+            {([
+              ['/', 'Home'],
+              ['/placement', 'Placement Drive'],
+              ['/about', 'About Us'],
+            ] as const).map(([to, label]) => (
+              <NavLink
+                key={to}
+                to={to}
+                end={to === '/'}
+                className={({ isActive }) =>
+                  `rounded-lg px-3.5 py-1.5 transition-all ${
+                    isActive ? 'bg-white dark:bg-slate-900 text-brand-700 dark:text-brand-300 shadow-sm' : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
+                  }`
+                }
+              >
+                {label}
+              </NavLink>
+            ))}
+            <a href={COURSES_PAGE_URL} className="rounded-lg px-3.5 py-1.5 text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white transition-all">
+              Courses
+            </a>
           </nav>
         )}
 
-        {/* Right Action Icons & Controls */}
-        <div className="flex items-center gap-3">
-          {/* Dark Mode Toggle */}
-          <button
-            onClick={toggleTheme}
-            className="flex h-9 w-9 items-center justify-center rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-700 transition-colors"
-            title="Toggle theme"
-          >
+        {/* Right: theme + bell grouped, then the profile */}
+        <div className="flex items-center gap-2.5">
+          {user && user.role === 'STUDENT' && (studentProfile?.studentId || user.studentId) && (
+            <div className="hidden sm:flex items-center gap-1.5 rounded-full border border-brand-200 dark:border-brand-800 bg-brand-50 dark:bg-brand-950/60 px-2.5 py-1 text-[11px] font-semibold text-brand-700 dark:text-brand-300">
+              <ShieldCheck className="h-3.5 w-3.5 text-brand-600 dark:text-brand-400" />
+              <span>ID: {studentProfile?.studentId || user.studentId}</span>
+            </div>
+          )}
+          <div className="flex items-center gap-0.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/80 p-0.5">
+          <button type="button" onClick={toggleTheme} className={ICON_BTN} title={theme === 'dark' ? 'Light mode' : 'Dark mode'}>
             {theme === 'dark' ? <Sun className="h-4 w-4 text-amber-400" /> : <Moon className="h-4 w-4" />}
           </button>
 
           {user ? (
             <>
-              {/* Student ID Badge */}
-              {user.role === 'STUDENT' && (studentProfile?.studentId || user.studentId) && (
-                <div className="hidden sm:flex items-center gap-1.5 px-3 py-1 rounded-full bg-brand-50 dark:bg-brand-950/60 border border-brand-200 dark:border-brand-800 text-xs font-semibold text-brand-700 dark:text-brand-300">
-                  <ShieldCheck className="h-3.5 w-3.5 text-brand-600 dark:text-brand-400" />
-                  <span>ID: {studentProfile?.studentId || user.studentId}</span>
-                </div>
-              )}
-
               {/* Notification Bell */}
               <div className="relative">
-                <button
-                  onClick={() => setShowNotifications(!showNotifications)}
-                  className="relative flex h-9 w-9 items-center justify-center rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-700 transition-colors"
-                >
+                <button type="button" onClick={() => { setShowNotifications(!showNotifications); setShowProfileMenu(false); }} className={ICON_BTN} title="Notifications">
                   <Bell className="h-4 w-4" />
                   {unreadCount > 0 && (
-                    <span className="absolute -top-1 -right-1 flex h-4 w-4 items-center justify-center rounded-full bg-red-500 text-[10px] font-bold text-white">
-                      {unreadCount}
+                    <span className="absolute -top-1 -right-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-rose-500 px-1 text-[9px] font-bold text-white ring-2 ring-white dark:ring-slate-900">
+                      {unreadCount > 99 ? '99+' : unreadCount}
                     </span>
                   )}
                 </button>
@@ -289,17 +327,25 @@ export const Navbar: React.FC<{ isDashboard?: boolean }> = ({ isDashboard = fals
                 )}
               </div>
 
+            </>
+          ) : null}
+          </div>
+
+          {user ? (
+            <>
               {/* User Dropdown */}
               <div className="relative">
                 <button
-                  onClick={() => setShowProfileMenu(!showProfileMenu)}
-                  className="flex items-center gap-2 rounded-xl p-1 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
+                  type="button"
+                  onClick={() => { setShowProfileMenu(!showProfileMenu); setShowNotifications(false); }}
+                  className="flex items-center gap-2 rounded-xl border border-transparent py-1 pl-1 pr-2 hover:border-slate-200 hover:bg-slate-50 dark:hover:border-slate-700 dark:hover:bg-slate-800 transition-colors"
                 >
-                  <UserAvatar user={user} className="h-9 w-9 rounded-xl ring-2 ring-brand-500/30" />
-                  <div className="hidden lg:block text-left text-xs">
-                    <p className="font-semibold text-slate-900 dark:text-white leading-tight">{user.fullName}</p>
-                    <p className="text-[10px] font-medium uppercase tracking-wider text-brand-600 dark:text-brand-400">{user.role}</p>
+                  <UserAvatar user={user} className="h-8 w-8 rounded-lg ring-2 ring-brand-500/20" />
+                  <div className="hidden lg:block text-left leading-tight">
+                    <p className="max-w-[10rem] truncate text-xs font-semibold text-slate-900 dark:text-white">{user.fullName}</p>
+                    <p className="text-[10px] font-medium text-slate-500 dark:text-slate-400">{ROLE_LABEL[user.role] || user.role}</p>
                   </div>
+                  <ChevronDown className={`hidden lg:block h-3.5 w-3.5 text-slate-400 transition-transform ${showProfileMenu ? 'rotate-180' : ''}`} />
                 </button>
 
                 {showProfileMenu && (
@@ -328,6 +374,26 @@ export const Navbar: React.FC<{ isDashboard?: boolean }> = ({ isDashboard = fals
                         </Link>
                       )}
                     </div>
+
+                    {inPanel && (
+                      <div className="py-1 border-t border-slate-100 dark:border-slate-800">
+                        <p className="flex items-center gap-1.5 px-3 pt-1.5 pb-1 text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                          <Globe className="h-3 w-3" /> Website
+                        </p>
+                        {([
+                          ['/', 'Home'],
+                          ['/placement', 'Placement Drive'],
+                          ['/about', 'About Us'],
+                        ] as const).map(([to, label]) => (
+                          <Link key={to} to={to} onClick={() => setShowProfileMenu(false)} className="block px-3 py-1.5 text-xs text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-lg">
+                            {label}
+                          </Link>
+                        ))}
+                        <a href={COURSES_PAGE_URL} className="block px-3 py-1.5 text-xs text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-lg">
+                          Courses
+                        </a>
+                      </div>
+                    )}
 
                     <div className="pt-1 border-t border-slate-100 dark:border-slate-800">
                       <button
