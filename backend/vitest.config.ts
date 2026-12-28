@@ -19,6 +19,12 @@ export default defineConfig({
       ESSL_DEVICE_HOST: '',
       // Never call the paid AI service from tests: the built-in scorer is used instead
       GEMINI_API_KEY: '',
+      // Never send real email from tests: with no provider, sending fails and the caller reports it
+      EMAIL_PROVIDER: 'none',
+      RESEND_API_KEY: '',
+      SENDGRID_API_KEY: '',
+      SMTP_HOST: '',
+      SMTP_USER: '',
     },
   },
 });

@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Copy, KeyRound, Pencil, Search, ShieldCheck, ShieldOff, Trash2, UserPlus } from 'lucide-react';
+import { Copy, KeyRound, Mail, Pencil, Search, ShieldCheck, ShieldOff, Trash2, UserPlus } from 'lucide-react';
 import { api } from '../../services/api';
 import { useAuth } from '../../context/AuthContext';
 import { Card, EmptyRow, ErrorNote, Field, Modal, PageHeader, Spinner, inputClass, primaryBtn, secondaryBtn, useToast } from './tracking/shared';
@@ -77,6 +77,38 @@ export const AdminStaff: React.FC = () => {
   const [formError, setFormError] = useState('');
   const [busy, setBusy] = useState('');
   const [reveal, setReveal] = useState<{ staff: Staff; password: string } | null>(null);
+  // Email a staff member: their login (new password) or a typed message
+  const [mailing, setMailing] = useState<Staff | null>(null);
+  const [mailForm, setMailForm] = useState({ kind: 'login' as 'login' | 'message', subject: '', message: '' });
+  const [mailError, setMailError] = useState('');
+  const [mailSure, setMailSure] = useState(false);
+  const openMail = (s: Staff) => {
+    setMailing(s);
+    setMailForm({ kind: 'login', subject: '', message: '' });
+    setMailError('');
+    setMailSure(false);
+  };
+  const sendMail = async () => {
+    if (!mailing) return;
+    if (mailForm.kind === 'message' && (!mailForm.subject.trim() || mailForm.message.trim().length < 2)) {
+      setMailError('Write a subject and a message');
+      setMailSure(false);
+      return;
+    }
+    setBusy(mailing._id);
+    setMailError('');
+    try {
+      const res: any = await api.post(`/admin/staff/${mailing._id}/email`, mailForm);
+      setMailing(null);
+      toast.show(res.message);
+      load();
+    } catch (err: any) {
+      setMailError(err.message);
+      setMailSure(false);
+    } finally {
+      setBusy('');
+    }
+  };
   // Edit name / login email; the password is not touched
   const [editing, setEditing] = useState<Staff | null>(null);
   const [editForm, setEditForm] = useState({ fullName: '', email: '' });
@@ -287,6 +319,9 @@ export const AdminStaff: React.FC = () => {
                             <span className="text-[11px] text-slate-400">This is you. Change your email or password on Login &amp; Password.</span>
                           ) : s.isActive ? (
                             <>
+                              <button type="button" className={`${secondaryBtn} !px-2.5 !py-1`} disabled={busy === s._id} onClick={() => openMail(s)}>
+                                <Mail className="h-3.5 w-3.5" /> Send email
+                              </button>
                               <button type="button" className={`${secondaryBtn} !px-2.5 !py-1`} disabled={busy === s._id} onClick={() => setConfirm({ kind: 'reset', staff: s })}>
                                 <KeyRound className="h-3.5 w-3.5" /> Reset password
                               </button>
@@ -393,6 +428,71 @@ export const AdminStaff: React.FC = () => {
             >
               {confirm.kind === 'reset' ? 'Generate new password' : confirm.kind === 'delete' ? 'Delete permanently' : 'Remove access'}
             </button>
+          </div>
+        </Modal>
+      )}
+
+      {mailing && (
+        <Modal title={`Send email to ${mailing.fullName}`} subtitle={`Goes to ${mailing.email} from noreply@scholarlogiclms.in. Replies come to the ScholarLogic inbox.`} onClose={() => setMailing(null)}>
+          <ErrorNote text={mailError} />
+          <div className="space-y-4">
+            <div className="grid gap-2 sm:grid-cols-2">
+              {([
+                ['login', 'Login details', 'A new password is made and emailed with their login ID. Their old password stops working.'],
+                ['message', 'Write a message', 'Your own subject and message, for example a class change or a reminder.'],
+              ] as const).map(([kind, label, hint]) => (
+                <button
+                  key={kind}
+                  type="button"
+                  onClick={() => { setMailForm((f) => ({ ...f, kind })); setMailSure(false); setMailError(''); }}
+                  className={`rounded-xl border p-3 text-left transition-colors ${
+                    mailForm.kind === kind
+                      ? 'border-brand-500 bg-brand-50 dark:bg-brand-950/40 ring-1 ring-brand-500'
+                      : 'border-slate-200 dark:border-slate-700 hover:border-brand-300'
+                  }`}
+                >
+                  <span className="block text-sm font-bold text-slate-900 dark:text-white">{label}</span>
+                  <span className="mt-0.5 block text-xs text-slate-500">{hint}</span>
+                </button>
+              ))}
+            </div>
+            {mailForm.kind === 'message' && (
+              <Field label="Subject" required>
+                <input className={inputClass} value={mailForm.subject} maxLength={200} onChange={(e) => setMailForm((f) => ({ ...f, subject: e.target.value }))} placeholder="e.g. Batch timing change from Monday" />
+              </Field>
+            )}
+            <Field label={mailForm.kind === 'login' ? 'Note to add (optional)' : 'Message'} required={mailForm.kind === 'message'}>
+              <textarea
+                className={`${inputClass} min-h-[110px]`}
+                value={mailForm.message}
+                maxLength={5000}
+                onChange={(e) => setMailForm((f) => ({ ...f, message: e.target.value }))}
+                placeholder={mailForm.kind === 'login' ? 'e.g. Welcome to ScholarLogic! Your batches are on the dashboard.' : 'Write your message here'}
+              />
+            </Field>
+            {mailSure ? (
+              <div className="rounded-xl bg-amber-50 dark:bg-amber-950/40 p-3 text-sm text-amber-800 dark:text-amber-200">
+                <p className="font-bold">Are you sure?</p>
+                <p className="text-xs">
+                  {mailForm.kind === 'login'
+                    ? `${mailing.fullName} gets a new password by email and their old one stops working.`
+                    : `This email goes to ${mailing.email}.`}
+                </p>
+                <div className="mt-3 flex justify-end gap-2">
+                  <button type="button" className={secondaryBtn} onClick={() => setMailSure(false)}>No</button>
+                  <button type="button" className={primaryBtn} disabled={busy === mailing._id} onClick={sendMail}>
+                    {busy === mailing._id ? 'Sending…' : 'Yes, send'}
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <div className="flex justify-end gap-2">
+                <button type="button" className={secondaryBtn} onClick={() => setMailing(null)}>Cancel</button>
+                <button type="button" className={primaryBtn} onClick={() => setMailSure(true)}>
+                  <Mail className="h-4 w-4" /> {mailForm.kind === 'login' ? 'Email login details' : 'Send email'}
+                </button>
+              </div>
+            )}
           </div>
         </Modal>
       )}

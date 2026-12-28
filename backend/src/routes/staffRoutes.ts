@@ -11,6 +11,8 @@ import { Notification } from '../models/Notification';
 import { ProfilePhoto } from '../models/ProfilePhoto';
 import { Course } from '../models/Course';
 import { Batch } from '../models/tracking/Batch';
+import { emailService } from '../services/emailService';
+import { env } from '../config/env';
 
 // Admin → Staff Access: admins create trainer and placement-team logins. The password is generated here,
 // shown to the admin once, and only an admin can reset it. Staff cannot change their own password.
@@ -125,6 +127,63 @@ router.post(
     forgetStaffCheck(String(user._id));
     await audit(req, 'STAFF_PASSWORD_RESET', user);
     res.json({ success: true, message: `New password generated for ${user.fullName}`, data: { staff: view(user), password } });
+  })
+);
+
+const ROLE_LABEL: Record<StaffRole, string> = { TRAINER: 'Trainer', PLACEMENT_MANAGER: 'Placement team', ADMIN: 'Admin' };
+
+// Email a staff member: their login (a new password is generated, as only its hash is stored) or a message typed by the admin
+router.post(
+  '/:id/email',
+  asyncHandler(async (req: AuthRequest, res: Response) => {
+    const user = await staffAccount(String(req.params.id));
+    if (isSelf(req, user)) throw new AppError('This is your own account', 400, 'SELF_EMAIL');
+    if (user.isActive === false) throw new AppError(`${user.fullName} cannot log in now. Restore their access first.`, 409, 'NOT_ACTIVE');
+    const kind = String(req.body?.kind || '');
+    if (kind !== 'login' && kind !== 'message') throw new AppError('Choose login details or a message', 400, 'INVALID_KIND');
+    const sender: any = await User.findById(req.user?.userId).select('fullName').lean();
+    const sentBy = sender?.fullName || 'ScholarLogic Team';
+    const roleLabel = ROLE_LABEL[user.role as StaffRole] || 'Staff';
+    const siteUrl = env.FRONTEND_URL;
+    const message = String(req.body?.message || '').trim().slice(0, 5000);
+
+    if (kind === 'message') {
+      const subject = String(req.body?.subject || '').trim().slice(0, 200);
+      if (!subject) throw new AppError('Write a subject', 400, 'SUBJECT_REQUIRED');
+      if (message.length < 2) throw new AppError('Write the message', 400, 'MESSAGE_REQUIRED');
+      try {
+        await emailService.sendStaffEmail({ to: user.email, name: user.fullName, subject, roleLabel, siteUrl, sentBy, message });
+      } catch (err: any) {
+        throw new AppError(`Email not sent: ${err?.message || 'the email service refused it'}`, 502, 'EMAIL_FAILED');
+      }
+      await audit(req, 'STAFF_EMAILED', user, { kind, subject });
+      res.json({ success: true, message: `Email sent to ${user.fullName} (${user.email})` });
+      return;
+    }
+
+    // Login details: send first, save the new password only when the email went out, so a failed email changes nothing
+    const password = generatePassword();
+    try {
+      await emailService.sendStaffEmail({
+        to: user.email,
+        name: user.fullName,
+        subject: `${user.fullName.split(' ')[0] || 'Your'}, your ScholarLogic ${roleLabel.toLowerCase()} login`,
+        roleLabel,
+        siteUrl,
+        sentBy,
+        message: message || undefined,
+        login: { loginId: user.email, password },
+      });
+    } catch (err: any) {
+      throw new AppError(`Email not sent, password not changed: ${err?.message || 'the email service refused it'}`, 502, 'EMAIL_FAILED');
+    }
+    user.passwordHash = await bcrypt.hash(password, 10);
+    user.passwordChangedAt = new Date();
+    user.refreshToken = undefined;
+    await user.save();
+    forgetStaffCheck(String(user._id));
+    await audit(req, 'STAFF_LOGIN_EMAILED', user);
+    res.json({ success: true, message: `Login details emailed to ${user.fullName} (${user.email}). Their old password no longer works.`, data: { staff: view(user) } });
   })
 );
 
