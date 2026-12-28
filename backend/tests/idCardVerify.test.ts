@@ -8,10 +8,12 @@ import { User } from '../src/models/User';
 import { IdCardSubmission } from '../src/models/IdCardSubmission';
 import { emailService } from '../src/services/emailService';
 
-// ID card form → Verify: the login is emailed at once to the registered email, the form details go into the
-// profile, and no second student is ever made for someone already in ScholarLogic.
-describe('ID card form: verify sends the login and never duplicates', () => {
+// ID card form → Verify: the student gets the SCLR number, the form details go into the profile, NO login email
+// goes out at verify (it waits for the eSSL machine), and no second student is ever made for someone already in
+// ScholarLogic. "Send ID card form" emails the form link to the registered email.
+describe('ID card form: verify merges details and never duplicates', () => {
   const sent: { to: string; loginId: string }[] = [];
+  const formLinks: string[] = [];
   let admin = '';
   let n = 0;
   const auth = () => ({ Authorization: `Bearer ${admin}` });
@@ -51,6 +53,10 @@ describe('ID card form: verify sends the login and never duplicates', () => {
       sent.push({ to, loginId });
       return 'test-message';
     });
+    vi.spyOn(emailService, 'sendIdCardFormEmail').mockImplementation(async (o: any) => {
+      formLinks.push(o.to);
+      return 'test-message';
+    });
     admin = (await request(app).post('/api/auth/login').send({ email: 'admin@scholarlogic.edu', password: 'Admin@123' })).body.data.tokens.accessToken;
   });
   afterAll(async () => {
@@ -58,19 +64,19 @@ describe('ID card form: verify sends the login and never duplicates', () => {
     await disconnectDB();
   });
 
-  it('a registered student matched by phone gets the ID card, the login goes to the REGISTERED email, form details are merged', async () => {
+  it('a registered student matched by phone gets the ID card and the form details; no login email at verify', async () => {
     const st = await sheetStudent('RAVI-DA-01', 'Ravi Teja', 'ravi.registered@example.com', '9876500001');
     const sub = await answer({ name: 'Ravi Teja', email: 'ravi.other@example.com', phone: '+91 98765 00001', extra: { tenth: '76%', twelfth: '81.5', education: 'BCA', gender: 'Male', location: 'Hubli' } });
     const res = await request(app).post(`/api/admin/id-card-form/${sub._id}/create`).set(auth()).send({});
     expect(res.status).toBe(200);
-    expect(res.body.data.emailed).toBe(true);
     const code = res.body.data.idCardNumber;
     expect(code).toMatch(/^SCLR\d+$/);
-    expect(sent.at(-1)).toEqual({ to: 'ravi.registered@example.com', loginId: code });
+    expect(sent.length).toBe(0); // the login waits for the eSSL machine
+    expect((await IdCardSubmission.findById(sub._id).lean())!.status).toBe('ASSIGNED');
 
     const after: any = await Student.findById(st._id).lean();
     expect(after.studentId).toBe(code);
-    expect(after.idCardPending).toBeUndefined();
+    expect(after.idCardPending.code).toBe(code);
     expect(after.tenthPercentage).toBe(76);
     expect(after.twelfthPercentage).toBe(81.5);
     expect(after.degree).toBe('BCA');
@@ -107,33 +113,33 @@ describe('ID card form: verify sends the login and never duplicates', () => {
     expect(await Student.countDocuments()).toBe(students);
 
     const res = await request(app).post(`/api/admin/id-card-form/${sub._id}/create`).set(auth()).send({ sameAs: String(st._id) });
-    expect(res.body.data.emailed).toBe(true);
+    expect(res.status).toBe(200);
     expect(await Student.countDocuments()).toBe(students); // still no new student
     const after: any = await Student.findById(st._id).lean();
     expect(after.studentId).toBe(res.body.data.idCardNumber);
-    expect(sent.at(-1)?.to).toBe('akku.sheet@example.com');
   });
 
-  it('"different person" creates a new student; a brand-new student gets the login at once', async () => {
+  it('"different person" creates a new student', async () => {
     await sheetStudent('ARJUN-CC-01', 'Arjun Rao', 'arjun.one@example.com', '9876500005');
     const sub = await answer({ name: 'Arjun Rao', email: 'arjun.two@example.com', phone: '9876500006' });
     const students = await Student.countDocuments();
     expect((await request(app).post(`/api/admin/id-card-form/${sub._id}/create`).set(auth()).send({})).body.data.needsChoice).toBe(true);
     const res = await request(app).post(`/api/admin/id-card-form/${sub._id}/create`).set(auth()).send({ allowNew: true });
-    expect(res.body.data.emailed).toBe(true);
+    expect(res.body.data.idCardNumber).toMatch(/^SCLR\d+$/);
     expect(await Student.countDocuments()).toBe(students + 1);
-    expect(sent.at(-1)).toEqual({ to: 'arjun.two@example.com', loginId: res.body.data.idCardNumber });
+    expect(sent.length).toBe(0);
   });
 
-  it('when the email cannot go out the answer waits ("Login not sent yet") with the reason', async () => {
-    const spy = vi.spyOn(emailService, 'sendLoginCredentialsEmail').mockRejectedValueOnce(new Error('Resend refused'));
-    const sub = await answer({ name: 'Kiran Desai', email: 'kiran@example.com', phone: '9876500007' });
-    const res = await request(app).post(`/api/admin/id-card-form/${sub._id}/create`).set(auth()).send({});
+  it('"Send ID card form" emails the form link to the registered email; not for students who already have a card', async () => {
+    const st = await sheetStudent('MEGHA-DA-01', 'Megha Rani', 'megha@example.com', '9876500008');
+    const res = await request(app).post(`/api/admin/helper/students/${st._id}/send-id-card-form`).set(auth()).send({});
     expect(res.status).toBe(200);
-    expect(res.body.data.emailed).toBe(false);
-    const saved: any = await IdCardSubmission.findById(sub._id).lean();
-    expect(saved.status).toBe('ASSIGNED');
-    expect(saved.note).toMatch(/NOT emailed yet: Resend refused/);
-    expect(spy).toHaveBeenCalled();
+    expect(formLinks.at(-1)).toBe('megha@example.com');
+    expect((await Student.findById(st._id).lean() as any).idCardFormSentAt).toBeTruthy();
+
+    await Student.updateOne({ _id: st._id }, { $set: { studentId: 'SCLR901', biometricId: 'SCLR901' } });
+    const has = await request(app).post(`/api/admin/helper/students/${st._id}/send-id-card-form`).set(auth()).send({});
+    expect(has.status).toBe(400);
+    expect(has.body.message).toMatch(/already has an ID card/);
   });
 });

@@ -115,13 +115,43 @@ export function queueCourseOverviewEmail(studentId: any, opts: { askIdCard?: boo
   void drain();
 }
 
+const hasSclrCard = (student: any) => [student?.studentId, student?.biometricId].some((c: any) => /^SCLR\d+$/i.test(String(c || '')));
+const realEmail = (email: string) => !!email && !email.endsWith('@students.scholarlogic.local') && /^[^\s@]+@[^\s@]+\.[a-z]{2,}$/i.test(email);
+
+/**
+ * The mandatory ID card form link, on its own. Sent when a registration is verified and the course email can't
+ * carry it (no course / no subjects yet), and by the admin "Send ID card form" button. Throws with the reason.
+ */
+export async function sendIdCardFormEmail(studentMongoId: any): Promise<{ to: string; studentId: string }> {
+  const student: any = await Student.findById(studentMongoId).select('studentId biometricId userId enrollment').populate('userId', 'fullName email').lean();
+  if (!student?.userId) throw new Error('Student or their login account not found');
+  if (hasSclrCard(student)) throw new Error(`${student.userId.fullName} already has an ID card (${student.biometricId || student.studentId})`);
+  const email = String(student.userId.email || '').trim().toLowerCase();
+  if (!realEmail(email)) throw new Error(`${student.userId.fullName} has no real email address in ScholarLogic`);
+  const course: any = student.enrollment?.courseId ? await TrackCourse.findById(student.enrollment.courseId).select('name').lean() : null;
+  await emailService.sendIdCardFormEmail({
+    to: email,
+    name: student.userId.fullName || 'Student',
+    studentId: student.studentId,
+    courseName: course?.name || '',
+    formUrl: ID_CARD_FORM_URL,
+    siteUrl: /localhost|127.0.0.1/.test(env.FRONTEND_URL) ? 'https://scholarlogiclms.in' : env.FRONTEND_URL,
+  });
+  await Student.updateOne({ _id: student._id }, { $set: { idCardFormSentAt: new Date() } });
+  console.log(`📧 ID card form link sent to ${student.studentId}`);
+  return { to: email, studentId: student.studentId };
+}
+
 async function sendOverview(studentId: any, opts: { askIdCard?: boolean } = {}) {
   const student: any = await Student.findById(studentId).select('studentId biometricId userId enrollment').populate('userId', 'fullName email').lean();
   const email = String(student?.userId?.email || '').trim();
-  if (!email || email.endsWith('@students.scholarlogic.local') || !/@/.test(email)) return;
-  if (!student.enrollment?.courseId) return;
-  const course: any = await TrackCourse.findById(student.enrollment.courseId).populate('subjects.subjectId', 'name topics').lean();
-  if (!course || !course.subjects?.length) return;
+  if (!realEmail(email)) return;
+  const course: any = student.enrollment?.courseId ? await TrackCourse.findById(student.enrollment.courseId).populate('subjects.subjectId', 'name topics').lean() : null;
+  if (!course || !course.subjects?.length) {
+    // No course email possible: the ID card form link must still reach a newly verified student
+    if (opts.askIdCard && !hasSclrCard(student)) await sendIdCardFormEmail(student._id);
+    return;
+  }
   const subjects = [...course.subjects]
     .sort((a: any, b: any) => a.order - b.order)
     .filter((s: any) => s.subjectId)

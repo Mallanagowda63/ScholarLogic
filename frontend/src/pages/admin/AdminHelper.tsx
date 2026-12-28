@@ -307,6 +307,15 @@ export const AdminHelperStudent: React.FC = () => {
           : `${who} has no email yet. Add the email first.`,
       run: () => post('send-login'),
     });
+  const sendIdCardForm = () =>
+    setAction({
+      title: 'Send ID card form',
+      confirm: () =>
+        d.login.emailOk
+          ? `Email the ID card form link to ${s.email} for ${who}.${s.idCardFormSentAt ? ` It was last sent on ${day(s.idCardFormSentAt)}.` : ''}`
+          : `${who} has no email yet. Add the email first.`,
+      run: () => post('send-id-card-form'),
+    });
   const DETAIL_FIELDS: { key: string; label: string; type: 'text' | 'tel' | 'email' | 'textarea' | 'select'; value: string; options?: { value: string; label: string }[] }[] = [
     { key: 'fullName', label: 'Full name', type: 'text', value: s.fullName },
     { key: 'phone', label: 'Phone', type: 'tel', value: s.phone },
@@ -518,6 +527,9 @@ export const AdminHelperStudent: React.FC = () => {
         <p className="mb-2 text-xs font-bold uppercase tracking-wider text-slate-400">Quick actions</p>
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
           <ActionTile primary icon={Mail} tone="brand" label={d.login.loginSharedAt ? 'Resend login email' : 'Send login email'} hint={`Login ID ${d.login.loginId}`} onClick={sendLogin} />
+          {!s.hasIdCard && (
+            <ActionTile icon={IdCard} tone="rose" label="Send ID card form" hint={s.idCardFormSentAt ? `Last sent ${day(s.idCardFormSentAt)}` : 'No SCLR ID card yet'} onClick={sendIdCardForm} />
+          )}
           <ActionTile icon={Activity} tone="violet" label="Change status" hint={`Now: ${st.text}`} onClick={changeStatus} />
           <ActionTile icon={Phone} tone="green" label="Change phone" hint={s.phone || 'No phone'} onClick={changePhone} />
           <ActionTile icon={AtSign} tone="sky" label="Change email" hint={s.email || 'No email'} onClick={changeEmail} />
@@ -648,7 +660,7 @@ export const AdminHelperStudent: React.FC = () => {
         <Box id="idcard" icon={IdCard} title="ID card form">
           {s.idCardPending && (
             <p className="mb-2 rounded-xl bg-amber-50 p-3 text-amber-900 dark:bg-amber-950/40 dark:text-amber-200">
-              ID card {s.idCardPending.code} given on {day(s.idCardPending.assignedAt)}. Login not emailed yet (see the ID Card Form page for why); it is tried again by itself.
+              ID card {s.idCardPending.code} given on {day(s.idCardPending.assignedAt)}. Login is emailed once the card is on the eSSL machine.
             </p>
           )}
           {d.idCardForms.length === 0 && <p className="text-slate-500">No ID card form answer found for this student.</p>}

@@ -234,6 +234,59 @@ export class EmailService {
     return String(info.messageId || '');
   }
 
+  // Registration verified (or an admin pressed "Send ID card form"): the mandatory ID card form link. Throws when the provider refuses.
+  async sendIdCardFormEmail(o: { to: string; name: string; studentId: string; courseName: string; formUrl: string; siteUrl: string }): Promise<string> {
+    if (!this.transporter) await this.initTransporter();
+    if (!this.transporter || this.providerType === 'ethereal') throw new Error('Email is not set up on the server (RESEND_API_KEY)');
+    const esc = (v: string) => String(v).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c] as string);
+    const font = "font-family: 'Segoe UI', Arial, Helvetica, sans-serif;";
+    const first = o.name.split(' ')[0] || 'Student';
+    const html = `<!doctype html>
+<html><body style="margin: 0; padding: 0; background: #f1f5f9;">
+  <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background: #f1f5f9; padding: 24px 12px;">
+    <tr><td align="center">
+      <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width: 560px; background: #ffffff; border-radius: 14px; overflow: hidden; box-shadow: 0 2px 8px rgba(15,23,42,0.06);">
+        <tr>
+          <td style="background: #0c8ee9; background-image: linear-gradient(135deg, #0c8ee9, #4f46e5); padding: 26px 32px;">
+            <p style="${font} margin: 0; color: #ffffff; font-size: 22px; font-weight: 800; letter-spacing: 0.3px;">ScholarLogic</p>
+            <p style="${font} margin: 4px 0 0; color: #dbeafe; font-size: 13px;">Student Learning Portal</p>
+          </td>
+        </tr>
+        <tr>
+          <td style="padding: 30px 32px 10px;">
+            <p style="${font} margin: 0 0 14px; color: #0f172a; font-size: 16px;">Dear <strong>${esc(o.name)}</strong>,</p>
+            <p style="${font} margin: 0 0 18px; color: #334155; font-size: 15px; line-height: 1.6;">Your registration with ScholarLogic${o.courseName ? ` for <strong>${esc(o.courseName)}</strong>` : ''} is verified. Welcome!</p>
+            <div style="${font} padding: 16px 18px; background: #fef2f2; border: 1px solid #fecaca; border-radius: 10px;">
+              <p style="margin: 0 0 6px; color: #b91c1c; font-size: 16px; font-weight: 800;">&#9888; Next step (mandatory): fill the ID card form</p>
+              <p style="margin: 0 0 12px; color: #7f1d1d; font-size: 14px; line-height: 1.6;">Your <strong>ScholarLogic ID card is mandatory</strong>. Without it you <strong>cannot log in to the LMS</strong> and your <strong>attendance is not recorded</strong> on the biometric machine. Fill the form today with your photo.</p>
+              <table role="presentation" cellpadding="0" cellspacing="0"><tr><td style="border-radius: 10px; background: #dc2626;"><a href="${esc(o.formUrl)}" style="${font} display: inline-block; padding: 12px 26px; color: #ffffff; font-size: 15px; font-weight: bold; text-decoration: none;">Fill the ID card form &rarr;</a></td></tr></table>
+              <p style="margin: 12px 0 0; color: #7f1d1d; font-size: 12px; line-height: 1.5;">If the button does not open, copy this link: <a href="${esc(o.formUrl)}" style="color: #b91c1c;">${esc(o.formUrl)}</a></p>
+            </div>
+            <p style="${font} margin: 18px 0 0; color: #475569; font-size: 14px; line-height: 1.6;">Use the same name, phone and email you registered with. After we verify the form you get your ID card number (SCLR&hellip;).</p>
+          </td>
+        </tr>
+        <tr>
+          <td style="padding: 18px 32px; background: #f8fafc; border-top: 1px solid #e2e8f0;">
+            <p style="${font} margin: 0 0 4px; color: #475569; font-size: 13px;">Need help? Reply to this email or call <a href="tel:+919008625716" style="color: #0c8ee9; text-decoration: none;">+91 90086 25716</a>.</p>
+            <p style="${font} margin: 0; color: #94a3b8; font-size: 12px;">Regards, ScholarLogic Team</p>
+          </td>
+        </tr>
+      </table>
+    </td></tr>
+  </table>
+</body></html>`;
+    const text = `Dear ${o.name},\n\nYour registration with ScholarLogic${o.courseName ? ` for ${o.courseName}` : ''} is verified. Welcome!\n\nNEXT STEP (MANDATORY): fill the ID card form\n${o.formUrl}\n\nYour ScholarLogic ID card is mandatory. Without it you cannot log in to the LMS and your attendance is not recorded.\nUse the same name, phone and email you registered with. After we verify the form you get your ID card number (SCLR...).\n\nNeed help? Reply to this email or call +91 90086 25716.\n\nRegards,\nScholarLogic Team`;
+    const info = await this.transporter.sendMail({
+      from: process.env.EMAIL_FROM || 'ScholarLogic <noreply@scholarlogiclms.in>',
+      replyTo: process.env.EMAIL_REPLY_TO || 'tech@scholarlogic.net',
+      to: o.to,
+      subject: `${first}, registration verified: fill your ID card form (mandatory)`,
+      html,
+      text,
+    });
+    return String(info.messageId || '');
+  }
+
   // A change made by an admin (batch, subject, status, mode). Same look as the login email. Throws when the provider refuses.
   async sendStudentUpdateEmail(o: {
     to: string;

@@ -432,7 +432,7 @@ export async function createStudentFrom(
     resource: 'STUDENT',
     metadata: { via: 'ID_CARD_FORM', studentId: code, name: sub.name, course: course?.name || sub.course, registrationId: reg?._id },
   }).catch(() => undefined);
-  await giveLoginNow(
+  await giveIdCard(
     sub,
     created.student._id,
     code,
@@ -507,30 +507,22 @@ export async function mergeFormDetails(sub: IIdCardSubmission, studentMongoId: a
 }
 
 /**
- * Verified: the form's details go into the profile and the login (ID card number + password) is emailed now to the
- * student's registered email. If it can't be sent (login switched off, email refused) the answer waits and the
- * server tries again by itself every few minutes.
+ * Verified: the form's details go into the profile and the student waits for their card on the eSSL machine.
+ * The login is NOT emailed at verify; it goes out by itself once the card is on the machine (or "Send login now").
  */
-async function giveLoginNow(sub: IIdCardSubmission, studentMongoId: any, code: string, what: string, byUserId?: string, to?: string) {
+async function giveIdCard(sub: IIdCardSubmission, studentMongoId: any, code: string, what: string, byUserId?: string) {
   sub.studentId = studentMongoId;
   sub.loginId = code;
   const filled = await mergeFormDetails(sub, studentMongoId, byUserId).catch(() => [] as string[]);
-  const added = filled.length ? `; form details added: ${filled.join(', ')}` : '';
-  try {
-    await sendLoginFor(sub, String(studentMongoId), byUserId, { to });
-    sub.note = `${what}${added}. Login emailed to ${sub.emailedTo}.`.slice(0, 500);
-    await sub.save();
-  } catch (err: any) {
-    await markWaitingForMachine(sub, studentMongoId, code, `${what}${added}`, String(err?.message || err));
-  }
+  await markWaitingForMachine(sub, studentMongoId, code, `${what}${filled.length ? `; form details added: ${filled.join(', ')}` : ''}`);
 }
 
-/** ID card given but the login email could not go out yet: it waits and is tried again every few minutes */
-async function markWaitingForMachine(sub: IIdCardSubmission, studentMongoId: any, code: string, what: string, reason: string) {
+/** ID card given: the login waits until the card (this code) is enrolled on the eSSL machine */
+async function markWaitingForMachine(sub: IIdCardSubmission, studentMongoId: any, code: string, what: string) {
   sub.studentId = studentMongoId;
   sub.loginId = code;
   sub.status = 'ASSIGNED';
-  sub.note = `${what}. Login NOT emailed yet: ${reason}. It is tried again by itself; or press "Send login now".`.slice(0, 500);
+  sub.note = `${what}. The login is emailed to their registered email by itself once ${code} is on the eSSL machine.`.slice(0, 500);
   await sub.save();
   await Student.updateOne({ _id: studentMongoId }, { $set: { idCardPending: { code, assignedAt: new Date(), submissionId: sub._id } } });
 }
@@ -568,33 +560,38 @@ async function assignCodeToStudent(sub: IIdCardSubmission, studentMongoId: any, 
     resource: 'STUDENT',
     metadata: { via: 'ID_CARD_FORM', from: before, to: code, name: student.userId.fullName },
   }).catch(() => undefined);
-  await giveLoginNow(sub, student._id, code, `Verified; ID card ${code} given to ${student.userId.fullName} (was ${before})`, byUserId);
+  await giveIdCard(sub, student._id, code, `Verified; ID card ${code} given to ${student.userId.fullName} (was ${before})`, byUserId);
   return { code, password };
 }
 
 /**
- * Verified students whose login email could not go out yet (e.g. their login was switched off, or the email
- * service refused): tried again every few minutes. Since 2026-12-28 this no longer waits for the eSSL machine.
+ * Students waiting for their ID card on the eSSL machine: as soon as the machine lists their code,
+ * their login (ID card number + password) is emailed to their registered email. Runs every few minutes.
  */
 export async function sendLoginsForCardsOnMachine(): Promise<number> {
-  const waiting: any[] = await Student.find({ 'idCardPending.code': { $exists: true } }).select('idCardPending userId').populate('userId', 'isActive').lean();
+  const waiting: any[] = await Student.find({ 'idCardPending.code': { $exists: true } }).select('idCardPending').lean();
   let sent = 0;
   for (const s of waiting) {
-    if (s.userId?.isActive === false) continue; // switched off by an admin: nothing to send until it is on again
+    const code = String(s.idCardPending.code || '');
+    const onMachine = await BiometricDeviceUser.exists({ pin: { $in: [code, code.toUpperCase(), code.toLowerCase()] } });
+    if (!onMachine) continue;
     const sub = s.idCardPending.submissionId ? await IdCardSubmission.findById(s.idCardPending.submissionId) : null;
     if (!sub) {
-      await Student.updateOne({ _id: s._id }, { $unset: { idCardPending: 1 } });
+      await Student.updateOne({ _id: s._id }, { $unset: { idCardPending: 1 }, $set: { idCardOnMachineAt: new Date() } });
       continue;
     }
+    await Student.updateOne({ _id: s._id }, { $set: { idCardOnMachineAt: new Date() } });
     try {
       await sendLoginFor(sub, String(s._id));
+      sub.note = `ID card ${code} is on the eSSL machine; login emailed to ${sub.emailedTo}`;
+      await sub.save();
       sent++;
     } catch {
-      /* the reason is saved on the answer; tried again next round */
+      /* EMAIL_FAILED with the reason is saved on the answer; it is tried again next round */
       await Student.updateOne({ _id: s._id }, { $set: { idCardPending: s.idCardPending } });
     }
   }
-  if (sent) console.log(`🪪 ${sent} ID card login(s) emailed (verified earlier, could not be sent then)`);
+  if (sent) console.log(`🪪 ${sent} ID card login(s) emailed (card now on the eSSL machine)`);
   return sent;
 }
 

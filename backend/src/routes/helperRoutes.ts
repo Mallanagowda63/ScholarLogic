@@ -30,6 +30,7 @@ import '../models/Course';
 import { openPassword, sealPassword } from '../utils/credentialVault';
 import { isPlaceholderEmail, effectiveBatchStatus } from '../services/trackingService';
 import { emailService } from '../services/emailService';
+import { sendIdCardFormEmail } from '../services/studentUpdateEmail';
 import { createStudentFrom, sendLoginFor } from '../services/idCardFormService';
 import { applyPhotoToStudent } from '../services/formPhotoService';
 import { allocateStudent, changeTrainingStatus, reallocate, setAllocationStatus, updateTrackedStudent } from '../controllers/trackingController';
@@ -640,7 +641,7 @@ router.get(
   asyncHandler(async (req: AuthRequest, res: Response) => {
     const id = oid(req.params.id, 'student');
     const s: any = await Student.findById(id)
-      .select(`${STUDENT_FIELDS} cardNumber college degree branch address dateOfBirth gender idCardPending idCardOnMachineAt registrationId registrationSource statusHistory +loginPassword`)
+      .select(`${STUDENT_FIELDS} cardNumber college degree branch address dateOfBirth gender idCardPending idCardOnMachineAt idCardFormSentAt registrationId registrationSource statusHistory +loginPassword`)
       .populate('userId', 'fullName email isActive lastLoginAt loginCount refreshToken avatarUrl')
       .populate('enrollment.courseId', 'name code')
       .lean();
@@ -689,6 +690,8 @@ router.get(
           registrationSource: s.registrationSource || '',
           idCardPending: s.idCardPending?.code ? s.idCardPending : null,
           idCardOnMachineAt: s.idCardOnMachineAt || null,
+          idCardFormSentAt: s.idCardFormSentAt || null,
+          hasIdCard: [s.studentId, s.biometricId].some((c: any) => /^SCLR\d+$/i.test(String(c || ''))),
           lastStatusChange: (s.statusHistory || []).slice(-1)[0] || null,
         },
         login: {
@@ -1069,6 +1072,19 @@ router.post(
       ipAddress: req.ip,
     }).catch(() => undefined);
     return { message: `Login sent to ${email}${newPassword ? ' (with a new password, because none was on record)' : ''}`, data: { loginId, email, newPassword } };
+  })
+);
+
+// Email the mandatory ID card form link (students without an SCLR ID card, e.g. added from the class sheet)
+router.post(
+  '/students/:id/send-id-card-form',
+  change('SEND_ID_CARD_FORM', 'Sent ID card form', async ({ studentId }) => {
+    try {
+      const r = await sendIdCardFormEmail(studentId);
+      return { message: `ID card form link emailed to ${r.to}`, data: r };
+    } catch (err: any) {
+      throw new AppError(String(err?.message || err), 400, 'NOT_SENT');
+    }
   })
 );
 

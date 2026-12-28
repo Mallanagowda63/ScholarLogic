@@ -129,7 +129,6 @@ router.post(
         submission: { status: sub.status, note: sub.note, loginId: sub.loginId },
         idCardNumber: (made as any)?.code || sub.loginId,
         password: (made as any)?.password || '',
-        emailed: (sub.status as string) === 'SENT',
         emailedTo: sub.emailedTo,
       },
     });
