@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { FormPhoto } from '../../components/FormPhoto';
 import { AlertTriangle, BadgeCheck, CheckCircle2, Copy, ExternalLink, IdCard, Mail, RefreshCw, Search, ShieldCheck, Trash2, XCircle } from 'lucide-react';
 import { api } from '../../services/api';
-import { Card, EmptyRow, Modal, PageHeader, Spinner, inputClass, primaryBtn, secondaryBtn, useToast } from './tracking/shared';
+import { Card, EmptyRow, Modal, Spinner, inputClass, primaryBtn, secondaryBtn, useToast } from './tracking/shared';
 
 // Admin → ID Card Form: answers to the "Student info - ScholarLogic" Google Form. When the ID on the card and
 // the student's name or phone agree, the login is emailed automatically; the rest wait here for a quick check.
@@ -61,7 +61,7 @@ export const AdminIdCardForm: React.FC = () => {
   const toast = useToast();
   const [answers, setAnswers] = useState<Answer[] | null>(null);
   const [connected, setConnected] = useState<FormKind[] | null>(null);
-  const [lastSync, setLastSync] = useState<{ form: FormKind; at: string; ok: boolean; message: string }[]>([]);
+  const [lastSync, setLastSync] = useState<{ form: FormKind; at: string; ok: boolean; message: string; added?: number; total?: number }[]>([]);
   const [formFilter, setFormFilter] = useState<FormKind | 'BOTH'>('NEW_STUDENT');
   const [newName, setNewName] = useState('');
   const [nextCode, setNextCode] = useState('');
@@ -255,15 +255,26 @@ export const AdminIdCardForm: React.FC = () => {
 
   return (
     <div className="space-y-5 pb-12">
-      <PageHeader
-        title="ID Card Form"
-        subtitle="ID card form answers. When you verify one, the student gets the next SCLR ID card number and the form details go into their profile. Their login is emailed to their registered email by itself once that card is on the eSSL machine."
-        action={
-          <button type="button" className={primaryBtn} onClick={sync} disabled={syncing || !connected?.length}>
-            <RefreshCw className={`h-4 w-4 ${syncing ? 'animate-spin' : ''}`} /> {syncing ? 'Checking…' : 'Check form now'}
+      {/* Compact header: title + one short line on the left, last check + button on the right */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="min-w-0">
+          <h1 className="text-xl font-extrabold text-slate-900 dark:text-white">ID Card Form</h1>
+          <p className="text-xs text-slate-500">Verify an answer to give the next SCLR number; the login is emailed once the card is on the eSSL machine.</p>
+        </div>
+        <div className="flex items-center gap-3">
+          <div className="text-right text-[11px] leading-tight">
+            {lastSync.map((r) => (
+              <p key={r.form} className={r.ok ? 'text-slate-500' : 'font-semibold text-rose-600'} title={r.message}>
+                {r.ok ? `Checked ${when(r.at)} · ${r.added ?? 0} new of ${r.total ?? 0}` : `Check failed ${when(r.at)}: ${r.message}`}
+              </p>
+            ))}
+            {connected && connected.length > 0 && <p className="text-slate-400">Auto-check every 5 min</p>}
+          </div>
+          <button type="button" className={`${primaryBtn} !py-1.5`} onClick={sync} disabled={syncing || !connected?.length}>
+            <RefreshCw className={`h-4 w-4 ${syncing ? 'animate-spin' : ''}`} /> {syncing ? 'Checking…' : 'Check now'}
           </button>
-        }
-      />
+        </div>
+      </div>
 
       {connected &&
         (['NEW_STUDENT'] as FormKind[])
@@ -273,12 +284,6 @@ export const AdminIdCardForm: React.FC = () => {
               <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" /> The {FORM_LABEL[k]} form is not connected yet. Add the Apps Script to its response sheet and put the web app link in the server settings.
             </p>
           ))}
-      {lastSync.map((r) => (
-        <p key={r.form} className={`text-xs ${r.ok ? 'text-slate-500' : 'text-rose-600'}`}>
-          Last check {when(r.at)}: {r.message}.
-        </p>
-      ))}
-      {connected && connected.length > 0 && <p className="text-xs text-slate-500">Connected forms are checked by themselves every 5 minutes.</p>}
 
       <Card className="p-4 space-y-3">
         <div className="flex flex-wrap gap-2">
