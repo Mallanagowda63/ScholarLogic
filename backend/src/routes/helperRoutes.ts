@@ -28,12 +28,12 @@ import { Exam } from '../models/Exam';
 import { Job } from '../models/Job';
 import '../models/Course';
 import { openPassword, sealPassword } from '../utils/credentialVault';
-import { isPlaceholderEmail, effectiveBatchStatus } from '../services/trackingService';
+import { isPlaceholderEmail, effectiveBatchStatus, loadJourneyContext, buildJourney } from '../services/trackingService';
 import { emailService } from '../services/emailService';
 import { sendIdCardFormEmail } from '../services/studentUpdateEmail';
 import { createStudentFrom, sendLoginFor } from '../services/idCardFormService';
 import { applyPhotoToStudent } from '../services/formPhotoService';
-import { allocateStudent, changeTrainingStatus, reallocate, setAllocationStatus, updateTrackedStudent } from '../controllers/trackingController';
+import { allocateStudent, changeTrainingStatus, reallocate, setAllocationStatus, setSubjectStatus, updateTrackedStudent } from '../controllers/trackingController';
 import { verifyRegistration } from '../controllers/registrationController';
 import {
   factsFromMessage,
@@ -117,7 +117,36 @@ const loadAll = (): Promise<any[]> => {
 const forgetLists = () => {
   allCache = null;
   todayCache = null;
+  needsBatchCache = null;
 };
+
+/**
+ * "Needs a batch": the class sheet said attending, the subject's planned days are over, and there is no real
+ * batch seat (same rule as the course journey). Kept 60 s. Map: student id → the subject that is over.
+ */
+type PlanOver = { subjectId: string; subject: string; plannedEnd: Date | null; note: string };
+let needsBatchCache: { at: number; data: Promise<Map<string, PlanOver>> } | null = null;
+async function loadNeedsBatch(): Promise<Map<string, PlanOver>> {
+  const students: any[] = await Student.find({ 'sheetStatuses.status': { $in: ['ATTENDING', 'RE_ATTENDING'] }, 'enrollment.status': { $ne: 'DROPPED' } })
+    .select('enrollment sheetStatuses createdAt')
+    .lean();
+  const out = new Map<string, PlanOver>();
+  if (!students.length) return out;
+  const ctx = await loadJourneyContext(students.map((s) => s._id));
+  for (const st of students) {
+    const cur: any = buildJourney(st, ctx).current;
+    if (cur?.sheetNote?.planOver) out.set(String(st._id), { subjectId: String(cur.subjectId), subject: cur.name, plannedEnd: cur.sheetNote.plannedEnd || null, note: String(cur.sheetNote.raw || '').split(/\r?\n/)[0] });
+  }
+  return out;
+}
+function needsBatch(): Promise<Map<string, PlanOver>> {
+  if (!needsBatchCache || Date.now() - needsBatchCache.at > 60_000) {
+    const data = loadNeedsBatch();
+    needsBatchCache = { at: Date.now(), data };
+    data.catch(() => (needsBatchCache = null));
+  }
+  return needsBatchCache.data;
+}
 let todayCache: { at: number; data: Promise<any> } | null = null;
 
 const loginStatus = (s: any) => {
@@ -413,6 +442,19 @@ export async function answerQuestion(text: string, all: any[]): Promise<Answer |
       return pick('NO_PHONE', 'Students with no phone', all.filter((s) => phoneDigits(s.phone).length < 10), (n) => `${plural(n, 'student')} have no proper phone number.`);
     case 'NO_ID_CARD':
       return pick('NO_ID_CARD', 'Students without an SCLR ID card', all.filter((s) => !isSclr(codeOf(s))), (n) => `${plural(n, 'student')} have no SCLR ID card code yet.`, { link: { path: '/admin/id-card-form', label: 'Open ID Card Form' } });
+    case 'NEEDS_BATCH': {
+      const over = await needsBatch();
+      const list = all.filter((s) => over.has(String(s._id)));
+      const bySubject: Record<string, number> = {};
+      list.forEach((s) => {
+        const k = over.get(String(s._id))!.subject;
+        bySubject[k] = (bySubject[k] || 0) + 1;
+      });
+      return pick('NEEDS_BATCH', 'Needs a batch (class sheet, planned time over)', list, (n) => `${plural(n, 'student')} were attending a subject by the class sheet, its planned time is over, and they are not in a real batch. Put them in a batch, or mark the subject completed.`, {
+        lines: Object.entries(bySubject).sort((a, b) => b[1] - a[1]).map(([k, n]) => `${k}: ${n2(n)}`),
+        link: { path: '/admin/students?needs=batch', label: 'Open on Students page' },
+      });
+    }
     case 'NO_BATCH': {
       const inBatch = new Set((await activeAllocationsByStudent()).map((a) => String(a.studentId)));
       const list = all.filter((s) => !inBatch.has(String(s._id)) && ['ACTIVE', 'REJOINED'].includes(s.enrollment?.status || 'ACTIVE'));
@@ -641,7 +683,7 @@ router.get(
   asyncHandler(async (req: AuthRequest, res: Response) => {
     const id = oid(req.params.id, 'student');
     const s: any = await Student.findById(id)
-      .select(`${STUDENT_FIELDS} cardNumber college degree branch address dateOfBirth gender idCardPending idCardOnMachineAt idCardFormSentAt registrationId registrationSource statusHistory +loginPassword`)
+      .select(`${STUDENT_FIELDS} cardNumber college degree branch address dateOfBirth gender idCardPending idCardOnMachineAt idCardFormSentAt registrationId registrationSource statusHistory sheetStatuses +loginPassword`)
       .populate('userId', 'fullName email isActive lastLoginAt loginCount refreshToken avatarUrl')
       .populate('enrollment.courseId', 'name code')
       .lean();
@@ -704,6 +746,10 @@ router.get(
           loginSharedAt: s.loginSharedAt || null,
           status: loginStatus(s),
         },
+        planOver: await (async () => {
+          const cur: any = buildJourney(s, await loadJourneyContext([s._id])).current;
+          return cur?.sheetNote?.planOver ? { subjectId: String(cur.subjectId), subject: cur.name, plannedEnd: cur.sheetNote.plannedEnd || null, note: String(cur.sheetNote.raw || '').split(/\r?\n/)[0] } : null;
+        })(),
         batches: (allocations as any[]).map((a) => ({
           _id: String(a._id),
           batchId: a.batchId?._id ? String(a.batchId._id) : '',
@@ -889,11 +935,12 @@ router.get(
 async function todayCounts() {
   {
     const all = await loadAll();
-    const [pendingRegistrations, idCardWaiting, absent, essl] = await Promise.all([
+    const [pendingRegistrations, idCardWaiting, absent, essl, over] = await Promise.all([
       StudentRegistration.countDocuments({ verificationStatus: 'PENDING' }),
       IdCardSubmission.countDocuments({ status: { $in: ['NEEDS_REVIEW', 'EMAIL_FAILED'] } }),
       absentToday(),
       esslStatus(),
+      needsBatch(),
     ]);
     const noCourse = all.filter((s: any) => !s.enrollment?.courseId).length;
     const dups = duplicateGroups(all);
@@ -905,6 +952,7 @@ async function todayCounts() {
       noCourse,
       duplicates: dups.length,
       absentToday: absent.length,
+      needsBatch: over.size,
       essl,
     };
   }
@@ -1072,6 +1120,20 @@ router.post(
       ipAddress: req.ip,
     }).catch(() => undefined);
     return { message: `Login sent to ${email}${newPassword ? ' (with a new password, because none was on record)' : ''}`, data: { loginId, email, newPassword } };
+  })
+);
+
+// Class-sheet subject whose planned time is over: mark it Completed (or still Attending / Not attending)
+const SUBJECT_MARKS: Record<string, string> = { COMPLETED: 'Completed', ATTENDING: 'Attending', NOT_ATTENDING: 'Not attending' };
+router.post(
+  '/students/:id/subject-status',
+  change('SUBJECT_STATUS', 'Marked subject', async ({ req, studentId }) => {
+    const subjectId = oid(req.body?.subjectId, 'subject');
+    const status = String(req.body?.status || '');
+    if (!SUBJECT_MARKS[status]) throw new AppError('Choose Completed, Attending or Not attending', 400, 'BAD_STATUS');
+    const subject: any = await Subject.findById(subjectId).select('name').lean();
+    await runController(setSubjectStatus, req, { id: String(studentId), subjectId: String(subjectId) }, { status });
+    return { message: `${subject?.name || 'Subject'} marked ${SUBJECT_MARKS[status]}` };
   })
 );
 

@@ -350,6 +350,7 @@ export type QuestionId =
   | 'NO_PHONE'
   | 'NO_ID_CARD'
   | 'NO_BATCH'
+  | 'NEEDS_BATCH'
   | 'ON_HOLD'
   | 'ASSIGNED_NOT_ATTENDING'
   | 'DROPPED'
@@ -388,6 +389,7 @@ const QUESTION_RULES: { id: QuestionId; re: RegExp }[] = [
   { id: 'ABSENT_TODAY', re: /absent|not\s+(came|come|present)|didn'?t\s+come|missing\s+today|no\s+punch/i },
   { id: 'PRESENT_TODAY', re: /present|came\s+today|punched|attended\s+today/i },
   { id: 'NO_COURSE', re: /(no|without|not\s+have|don'?t\s+have|missing)\s+(a\s+)?course|course\s+(not\s+)?(missing|empty|not\s+(given|assigned|set))/i },
+  { id: 'NEEDS_BATCH', re: /needs?\s+(a\s+)?batch|planned\s+time\s+(is\s+)?over|time\s+over|sheet\s+.*(over|expired|ended)|put\s+in\s+(a\s+)?batch/i },
   { id: 'NO_BATCH', re: /(no|without|not\s+in\s+(a|any)|not\s+have|missing)\s+(a\s+)?batch|batch\s+not\s+(given|assigned|allocated)/i },
   { id: 'NO_EMAIL', re: /(no|without|missing|not\s+have)\s+(an?\s+)?(e-?mail|mail)/i },
   { id: 'NO_PHONE', re: /(no|without|missing|not\s+have)\s+(a\s+)?(phone|mobile|number)/i },

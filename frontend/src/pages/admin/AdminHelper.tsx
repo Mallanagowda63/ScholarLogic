@@ -403,6 +403,47 @@ export const AdminHelperStudent: React.FC = () => {
       confirm: (v) => `Put ${who} in batch ${opts?.batches.find((b) => b._id === v.batchId)?.batchCode}.`,
       run: (v) => post('add-batch', { batchId: v.batchId }),
     });
+  // Class sheet subject, planned time over: mark it, or put the student in a batch of that subject
+  const markSubject = () =>
+    setAction({
+      title: `${d.planOver?.subject}: planned time over`,
+      fields: [
+        {
+          key: 'status',
+          label: 'What is true now?',
+          type: 'select',
+          options: [
+            { value: 'COMPLETED', label: `Finished ${d.planOver?.subject} (mark completed)` },
+            { value: 'ATTENDING', label: `Still attending ${d.planOver?.subject} (start the time again)` },
+            { value: 'NOT_ATTENDING', label: `Not attending ${d.planOver?.subject}` },
+          ],
+        },
+      ],
+      confirm: (v) =>
+        v.status === 'COMPLETED'
+          ? `Mark ${d.planOver?.subject} completed for ${who}. Their next subject comes next.`
+          : v.status === 'ATTENDING'
+            ? `Keep ${who} attending ${d.planOver?.subject}; the planned time starts again from today.`
+            : `Mark ${who} as not attending ${d.planOver?.subject}.`,
+      run: (v) => post('subject-status', { subjectId: d.planOver?.subjectId, status: v.status }),
+    });
+  const addBatchForSubject = () =>
+    setAction({
+      title: `Add to a ${d.planOver?.subject} batch`,
+      fields: [
+        {
+          key: 'batchId',
+          label: 'Batch',
+          type: 'select',
+          options: (opts?.batches || [])
+            .slice()
+            .sort((x, y) => Number(y.subject === d.planOver?.subject) - Number(x.subject === d.planOver?.subject))
+            .map((b) => ({ value: b._id, label: batchLabel(b) })),
+        },
+      ],
+      confirm: (v) => `Put ${who} in batch ${opts?.batches.find((b) => b._id === v.batchId)?.batchCode}.`,
+      run: (v) => post('add-batch', { batchId: v.batchId }),
+    });
   const changeBatch = (a: any) =>
     setAction({
       title: `Change batch ${a.batchCode}`,
@@ -521,6 +562,23 @@ export const AdminHelperStudent: React.FC = () => {
           </div>
         </div>
       </div>
+
+      {d.planOver && (
+        <div className="rounded-2xl border border-rose-200 bg-rose-50 p-4 dark:border-rose-900 dark:bg-rose-950/40">
+          <p className="text-sm font-bold text-rose-800 dark:text-rose-200">
+            ⚠ Needs a batch: {d.planOver.subject} (class sheet), planned time over{d.planOver.plannedEnd ? ` on ${day(d.planOver.plannedEnd)}` : ''}
+          </p>
+          <p className="mt-0.5 text-xs text-rose-700 dark:text-rose-300">Class sheet: {d.planOver.note || '—'}. Not in a real batch, so the LMS can't follow their progress.</p>
+          <div className="mt-3 flex flex-wrap gap-2">
+            <button type="button" className={BTN_MAIN} onClick={addBatchForSubject} disabled={!opts}>
+              <PlusCircle className="h-4 w-4" /> Add to a {d.planOver.subject} batch
+            </button>
+            <button type="button" className={BTN_SOFT} onClick={markSubject}>
+              <Activity className="h-4 w-4" /> Mark: finished / still attending / not attending
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* Quick actions */}
       <div>
@@ -909,6 +967,7 @@ const TodayTab: React.FC = () => {
     { icon: IdCard, tone: 'violet', label: 'ID card forms waiting', count: t.idCardWaiting, hint: 'Answers that need a check', button: 'Open ID card forms', onClick: () => navigate('/admin/id-card-form') },
     { icon: BookOpen, tone: 'amber', label: 'Students with no course', count: t.noCourse, hint: 'Give them a course', button: 'Open the list', onClick: () => navigate('/admin/students?course=none') },
     { icon: Search, tone: 'sky', label: 'Possible duplicate students', count: t.duplicates, hint: 'Same name, phone or email', button: 'Show them', onClick: () => show('DUP') },
+    { icon: PlusCircle, tone: 'rose', label: 'Students needing a batch', count: t.needsBatch ?? 0, hint: 'Class sheet subject, planned time over', button: 'Open the list', onClick: () => navigate('/admin/students?needs=batch') },
     { icon: CalendarCheck, tone: 'rose', label: 'Students absent today', count: t.absentToday, hint: t.sunday ? 'Today is Sunday' : 'In a running batch, no punch or check-in yet', button: 'Show them', onClick: () => show('ABSENT') },
     {
       icon: Activity,
@@ -1072,7 +1131,7 @@ const FindTab: React.FC<{ q: string; setQ: (q: string) => void }> = ({ q, setQ }
         <div className={`${CARD} p-5`}>
           <p className="mb-3 text-xs font-bold uppercase tracking-wider text-slate-400">Ask a question</p>
           <div className="mb-5 flex flex-wrap gap-2">
-            {['how many did login yet', 'who has not logged in', 'how many absent today', 'assigned but not attending', 'who has no course', 'running batches', 'list trainers', 'how many placed', 'full details of the LMS'].map((x) => (
+            {['how many did login yet', 'who has not logged in', 'how many absent today', 'assigned but not attending', 'who needs a batch', 'who has no course', 'running batches', 'list trainers', 'how many placed', 'full details of the LMS'].map((x) => (
               <button key={x} type="button" onClick={() => setQ(x)} className="rounded-full border border-brand-200 bg-brand-50 px-3 py-1.5 text-sm font-medium text-brand-700 hover:bg-brand-100 dark:border-brand-900 dark:bg-brand-950/40 dark:text-brand-300">
                 {x}
               </button>
