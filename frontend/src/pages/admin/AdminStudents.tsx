@@ -401,7 +401,13 @@ export const AdminStudents: React.FC = () => {
                           {s.currentSubject ? (
                             <>
                               <span className="font-semibold text-slate-800 dark:text-slate-200">{s.currentSubject.name}</span>
-                              <StatusBadge status={s.currentSubject.status} className="ml-1.5" />
+                              {s.currentSubject.planOver ? (
+                                <span className="ml-1.5 rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-bold text-amber-800 dark:bg-amber-900/40 dark:text-amber-200" title="The class sheet says attending, but its planned days are over and there is no batch">
+                                  Time over
+                                </span>
+                              ) : (
+                                <StatusBadge status={s.currentSubject.status} className="ml-1.5" />
+                              )}
                             </>
                           ) : (
                             '—'
@@ -440,7 +446,11 @@ export const AdminStudents: React.FC = () => {
                         </td>
                         <td className="px-3 py-3 whitespace-nowrap">{s.nextSubject?.name || '—'}</td>
                         <td className="px-3 py-3">
-                          <StatusBadge status={s.allocationStatus} />
+                          {s.currentSubject?.planOver ? (
+                            <span className="whitespace-nowrap rounded-full bg-rose-100 px-2 py-0.5 text-[10px] font-bold text-rose-700 dark:bg-rose-900/40 dark:text-rose-200">Needs a batch</span>
+                          ) : (
+                            <StatusBadge status={s.allocationStatus} />
+                          )}
                         </td>
                         <td className="px-3 py-3 whitespace-nowrap">{fmtDate(s.joiningDate)}</td>
                         <td className="px-3 py-3 whitespace-nowrap">{s.course ? fmtDate(s.expectedCompletion) : '—'}</td>

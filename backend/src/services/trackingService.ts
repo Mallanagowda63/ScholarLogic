@@ -372,6 +372,8 @@ export function buildJourney(student: IStudent | any, ctx: JourneyContext) {
   if (!course) allocationStatus = 'NOT_ENROLLED';
   else if (trainingStatus === 'ON_HOLD' || trainingStatus === 'DROPPED') allocationStatus = 'PAUSED';
   else if (needsReallocation) allocationStatus = 'REALLOCATION_REQUIRED';
+  // Only the class sheet says they attend and its planned days are over: no real batch, so they wait for one
+  else if (current && !current.currentAllocationId && current.sheetNote?.planOver) allocationStatus = 'WAITING';
   else if (current) allocationStatus = 'ALLOCATED';
   else if (subjects.length > 0 && completed.length === subjects.length) allocationStatus = 'COMPLETED';
   else allocationStatus = 'WAITING';

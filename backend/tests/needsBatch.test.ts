@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeAll, afterAll } from 'vitest';
+﻿import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import request from 'supertest';
 import app from '../src/app';
 import { connectDB, disconnectDB } from '../src/config/db';
@@ -50,6 +50,7 @@ describe('Needs a batch (class sheet, planned time over)', () => {
     const me = list.body.data.students.find((s: any) => s._id === studentId);
     expect(me.currentSubject?.name).toBe('Sheet Python');
     expect(me.currentSubject?.planOver).toBe(true);
+    expect(me.allocationStatus).toBe('WAITING'); // not 'Allocated': there is no real batch
 
     const ans = await request(app).get('/api/admin/helper/answer').query({ q: 'who needs a batch' }).set(auth());
     expect(ans.body.data.answer?.id || ans.body.data.id).toBe('NEEDS_BATCH');
