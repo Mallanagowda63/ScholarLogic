@@ -1137,6 +1137,85 @@ router.post(
   })
 );
 
+/**
+ * Many students at once (ticked on the Students page), confirmed once by the admin:
+ *  - add-batch: put each student in the chosen batch (same rules as one by one; each gets the batch email)
+ *  - subject-status: mark each student's CURRENT subject Completed / Attending / Not attending
+ * Every student is saved and logged on their own; one failure does not stop the rest.
+ */
+router.post(
+  '/bulk',
+  asyncHandler(async (req: AuthRequest, res: Response) => {
+    const action = String(req.body?.action || '');
+    if (!['add-batch', 'subject-status'].includes(action)) throw new AppError('Choose what to do', 400, 'BAD_ACTION');
+    const ids = [...new Set((Array.isArray(req.body?.ids) ? req.body.ids : []).map(String))].filter((x) => mongoose.isValidObjectId(x)) as string[];
+    if (!ids.length) throw new AppError('Choose at least one student', 400, 'NO_STUDENTS');
+    if (ids.length > 500) throw new AppError('Choose 500 students or fewer at a time', 400, 'TOO_MANY');
+    const status = String(req.body?.status || '');
+    let batch: any = null;
+    if (action === 'add-batch') {
+      batch = await Batch.findById(oid(req.body?.batchId, 'batch')).select('batchCode').lean();
+      if (!batch) throw new AppError('Batch not found', 404, 'NOT_FOUND');
+    } else if (!SUBJECT_MARKS[status]) throw new AppError('Choose Completed, Attending or Not attending', 400, 'BAD_STATUS');
+
+    // Current subject of each student (same rule as the course journey), for "mark subject"
+    const current = new Map<string, { subjectId: string; name: string }>();
+    if (action === 'subject-status') {
+      const docs: any[] = await Student.find({ _id: { $in: ids } }).select('enrollment sheetStatuses createdAt').lean();
+      const ctx = await loadJourneyContext(docs.map((d) => d._id));
+      for (const d of docs) {
+        const cur: any = buildJourney(d, ctx).current;
+        if (cur?.subjectId) current.set(String(d._id), { subjectId: String(cur.subjectId), name: cur.name });
+      }
+    }
+
+    const who = { userId: req.user?.userId, userName: req.user?.fullName || '', userEmail: req.user?.email || '' };
+    const results: { _id: string; code: string; name: string; ok: boolean; message: string }[] = [];
+    for (const id of ids) {
+      const studentId = new mongoose.Types.ObjectId(id);
+      const before = await snapshot(studentId);
+      if (!before) {
+        results.push({ _id: id, code: '', name: '', ok: false, message: 'Student not found' });
+        continue;
+      }
+      let message = '';
+      let ok = true;
+      try {
+        if (action === 'add-batch') {
+          await runController(allocateStudent, req, { id }, { batchId: String(batch._id), remarks: 'From Students page (many at once)' });
+          message = `Added to ${batch.batchCode}`;
+        } else {
+          const cur = current.get(id);
+          if (!cur) throw new AppError('No current subject to mark', 400, 'NO_SUBJECT');
+          await runController(setSubjectStatus, req, { id, subjectId: cur.subjectId }, { status });
+          message = `${cur.name} marked ${SUBJECT_MARKS[status]}`;
+        }
+      } catch (err: any) {
+        ok = false;
+        message = String(err?.message || err).slice(0, 300);
+      }
+      const after = ok ? (await snapshot(studentId)) || before : before;
+      const { b, a } = ok ? diff(before, after) : { b: {}, a: {} };
+      await HelperLog.create({
+        ...who,
+        action: action === 'add-batch' ? 'ADD_BATCH' : 'SUBJECT_STATUS',
+        label: action === 'add-batch' ? 'Added to batch (many at once)' : 'Marked subject (many at once)',
+        studentId,
+        studentCode: before.code,
+        studentName: before.name,
+        before: b,
+        after: a,
+        ok,
+        message,
+      }).catch(() => undefined);
+      results.push({ _id: id, code: before.code, name: before.name, ok, message });
+    }
+    forgetLists();
+    const done = results.filter((r) => r.ok).length;
+    res.json({ success: true, message: `${done} of ${results.length} done${done < results.length ? `; ${results.length - done} not changed` : ''}`, data: { results } });
+  })
+);
+
 // Email the mandatory ID card form link (students without an SCLR ID card, e.g. added from the class sheet)
 router.post(
   '/students/:id/send-id-card-form',

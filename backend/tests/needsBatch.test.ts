@@ -8,6 +8,8 @@ import { User } from '../src/models/User';
 import { Subject } from '../src/models/tracking/Subject';
 import { TrackCourse } from '../src/models/tracking/TrackCourse';
 import { questionFrom } from '../src/services/helperText';
+import { Batch } from '../src/models/tracking/Batch';
+import { StudentBatchAllocation } from '../src/models/tracking/StudentBatchAllocation';
 
 // Class sheet said "attending", the subject's planned days are over, no real batch: the subject is NOT counted as
 // completed; Scholar Assistant lists the student as "needs a batch" and can mark the subject.
@@ -60,5 +62,38 @@ describe('Needs a batch (class sheet, planned time over)', () => {
     expect(res.status).toBe(200);
     const card = await request(app).get(`/api/admin/helper/students/${studentId}`).set(auth());
     expect(card.body.data.planOver).toBeNull();
+  });
+
+  it('many at once: mark subject for two students, add both to a batch; failures are listed, not fatal', async () => {
+    const subject = await Subject.findById(subjectId);
+    const course = await TrackCourse.findOne({ code: 'SHC' });
+    const mk = async (n: number) => {
+      const u = await User.create({ email: `bulk${n}@example.com`, passwordHash: 'x'.repeat(20), fullName: `Bulk Student ${n}`, role: 'STUDENT' });
+      return Student.create({
+        userId: u._id,
+        studentId: `BULK-0${n}`,
+        phone: `98765222${n}0`,
+        enrollment: { courseId: course!._id, status: 'ACTIVE', mode: 'OFFLINE' },
+        sheetStatuses: [{ subjectId: subject!._id, status: 'ATTENDING', raw: 'Python attending', section: 'B2', source: 'sheet', importedAt: new Date(Date.now() - 60 * 86400000) }],
+      });
+    };
+    const a = await mk(1);
+    const b = await mk(2);
+    const ids = [String(a._id), String(b._id)];
+
+    const bad = await request(app).post('/api/admin/helper/bulk').set(auth()).send({ action: 'subject-status', ids, status: 'WRONG' });
+    expect(bad.status).toBe(400);
+
+    const mark = await request(app).post('/api/admin/helper/bulk').set(auth()).send({ action: 'subject-status', ids, status: 'ATTENDING' });
+    expect(mark.status).toBe(200);
+    expect(mark.body.data.results.every((r: any) => r.ok)).toBe(true);
+
+    const trainer = await User.findOne({ role: 'TRAINER' });
+    const batch = await Batch.create({ batchCode: 'SHPY-B01', subjectId: subject!._id, trainerId: trainer!._id, mode: 'OFFLINE', timing: '10-12', startDate: new Date(), expectedEndDate: new Date(Date.now() + 30 * 86400000), capacity: 30, status: 'RUNNING' });
+    const add = await request(app).post('/api/admin/helper/bulk').set(auth()).send({ action: 'add-batch', ids: [...ids, '000000000000000000000000'], batchId: String(batch._id) });
+    expect(add.status).toBe(200);
+    expect(add.body.data.results.filter((r: any) => r.ok).length).toBe(2);
+    expect(add.body.data.results.find((r: any) => !r.ok).message).toMatch(/not found/i);
+    expect(await StudentBatchAllocation.countDocuments({ batchId: batch._id })).toBe(2);
   });
 });
