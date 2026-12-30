@@ -8,11 +8,13 @@ import { AppError } from '../middleware/errorHandler';
 import { Student } from '../models/Student';
 import { User } from '../models/User';
 import { AuditLog } from '../models/AuditLog';
+import { LoginEmailLog } from '../models/LoginEmailLog';
 import { ProfilePhoto } from '../models/ProfilePhoto';
 import '../models/tracking/TrackCourse';
 import { openPassword, sealPassword } from '../utils/credentialVault';
 import { PLACEHOLDER_EMAIL_DOMAIN } from '../services/trackingService';
 import { emailService } from '../services/emailService';
+import { sendLoginEmail } from '../services/loginEmail';
 import { env } from '../config/env';
 
 // Link in the email: the live site, even when this runs on a laptop with a localhost FRONTEND_URL
@@ -119,6 +121,38 @@ router.post(
   })
 );
 
+// Every login email sent (or tried): counts on top and the list, newest first. ?days=1|7|30|all &status=SENT|FAILED &q=
+router.get(
+  '/email-log',
+  asyncHandler(async (req: AuthRequest, res: Response) => {
+    const days = String(req.query.days || 'all');
+    const status = String(req.query.status || '');
+    const q = String(req.query.q || '').trim().slice(0, 60);
+    const filter: any = {};
+    if (/^\d+$/.test(days)) {
+      const from = new Date();
+      from.setHours(0, 0, 0, 0);
+      from.setDate(from.getDate() - (Number(days) - 1));
+      filter.createdAt = { $gte: from };
+    }
+    if (status === 'SENT' || status === 'FAILED') filter.status = status;
+    if (q) {
+      const re = new RegExp(q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i');
+      filter.$or = [{ studentName: re }, { studentCode: re }, { to: re }];
+    }
+    const today = new Date();
+    today.setHours(0, 0, 0, 0);
+    const [rows, sent, failed, students, sentToday] = await Promise.all([
+      LoginEmailLog.find(filter).sort({ createdAt: -1 }).limit(1000).lean(),
+      LoginEmailLog.countDocuments({ ...filter, status: 'SENT' }),
+      LoginEmailLog.countDocuments({ ...filter, status: 'FAILED' }),
+      LoginEmailLog.distinct('studentId', { ...filter, status: 'SENT' }),
+      LoginEmailLog.countDocuments({ status: 'SENT', createdAt: { $gte: today } }),
+    ]);
+    res.json({ success: true, data: { summary: { sent, failed, students: students.length, sentToday }, rows } });
+  })
+);
+
 // Email each selected student their own login ID and password. The page sends small groups (max 25)
 // and shows progress, so one request never runs long. Resend allows about 2 emails per second.
 router.post(
@@ -140,7 +174,7 @@ router.post(
         continue;
       }
       try {
-        await emailService.sendLoginCredentialsEmail(c.email, c.fullName, c.loginId, c.password, siteUrl());
+        await sendLoginEmail({ studentId: s._id, to: c.email, name: c.fullName, loginId: c.loginId, password: c.password, siteUrl: siteUrl(), via: 'STUDENT_LOGINS_PAGE', sentById: req.user?.userId, sentByName: req.user?.fullName || req.user?.email || '' });
         const at = new Date();
         await Student.updateOne({ _id: s._id }, { $set: { loginSharedAt: at } });
         results.push({ _id: String(s._id), fullName: c.fullName, status: 'SENT', loginSharedAt: at });

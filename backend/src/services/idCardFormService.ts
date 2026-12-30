@@ -10,6 +10,7 @@ import { IdCardSubmission, IIdCardSubmission, IdCardFormKind } from '../models/I
 import { openPassword, sealPassword } from '../utils/credentialVault';
 import { isPlaceholderEmail } from './trackingService';
 import { emailService } from './emailService';
+import { sendLoginEmail } from './loginEmail';
 import { normalizePhone, mapCourse } from './googleFormService';
 import { createStudentAccount } from './studentAccountService';
 import { StudentRegistration } from '../models/StudentRegistration';
@@ -162,7 +163,7 @@ export async function sendLoginFor(sub: IIdCardSubmission, studentMongoId: strin
   sub.loginId = loginId;
   if (byUserId) sub.reviewedById = new mongoose.Types.ObjectId(byUserId);
   try {
-    await emailService.sendLoginCredentialsEmail(to, student.userId.fullName || sub.name, loginId, password, siteUrl());
+    await sendLoginEmail({ studentId: student._id, to, name: student.userId.fullName || sub.name, loginId, password, siteUrl: siteUrl(), via: byUserId ? 'ID_CARD_FORM' : 'ID_CARD_AUTO', sentById: byUserId });
   } catch (err: any) {
     sub.status = 'EMAIL_FAILED';
     sub.note = `Email could not be sent: ${String(err?.message || err).slice(0, 200)}`;

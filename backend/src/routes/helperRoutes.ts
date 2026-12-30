@@ -1,4 +1,5 @@
 import { Router, Response } from 'express';
+import { sendLoginEmail } from '../services/loginEmail';
 import crypto from 'crypto';
 import bcrypt from 'bcryptjs';
 import mongoose from 'mongoose';
@@ -1108,7 +1109,7 @@ router.post(
       await Student.updateOne({ _id: s._id }, { $set: { loginPassword: sealPassword(password) } });
     }
     const loginId = s.biometricId || s.studentId;
-    await emailService.sendLoginCredentialsEmail(email, s.userId.fullName, loginId, password, siteUrl());
+    await sendLoginEmail({ studentId: s._id, to: email, name: s.userId.fullName, loginId, password, siteUrl: siteUrl(), via: 'SCHOLAR_ASSISTANT', sentById: req.user?.userId, sentByName: req.user?.fullName || req.user?.email || '' });
     await Student.updateOne({ _id: s._id }, { $set: { loginSharedAt: new Date() } });
     await AuditLog.create({
       userId: req.user?.userId,

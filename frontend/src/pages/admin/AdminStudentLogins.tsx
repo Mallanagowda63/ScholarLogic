@@ -2,6 +2,8 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { CheckCircle2, Copy, Download, Eye, EyeOff, KeyRound, Loader2, Mail, MessageCircle, ScanLine, Search, Send, XCircle } from 'lucide-react';
 import { api, assetUrl } from '../../services/api';
 import { EmailResultPopup } from '../../components/EmailResultPopup';
+import { useSearchParams } from 'react-router-dom';
+import { LoginEmailsList } from './LoginEmailsList';
 import { Card, EmptyRow, Modal, PageHeader, Spinner, inputClass, primaryBtn, secondaryBtn, useToast } from './tracking/shared';
 
 // Admin → Student Login & ID Card: check the ID on a student's card and give them their login.
@@ -66,6 +68,8 @@ const initials = (name: string) =>
 
 export const AdminStudentLogins: React.FC = () => {
   const toast = useToast();
+  const [params, setParams] = useSearchParams();
+  const tab = params.get('tab') === 'emails' ? 'emails' : 'students';
   const [students, setStudents] = useState<StudentLogin[] | null>(null);
   const [code, setCode] = useState('');
   const [checked, setChecked] = useState<{ ok: true; student: StudentLogin } | { ok: false; message: string } | null>(null);
@@ -326,6 +330,27 @@ export const AdminStudentLogins: React.FC = () => {
         title="Student Login & ID Card"
         subtitle="Type or scan the ID printed on a student's card to check it, and give them their login. This is separate from eSSL verification."
       />
+
+      <div className="flex gap-1 rounded-xl bg-slate-100 p-1 text-sm font-semibold dark:bg-slate-800/70 w-fit">
+        {[
+          ['students', 'Students & logins'],
+          ['emails', 'Login emails (who got the mail)'],
+        ].map(([k, label]) => (
+          <button
+            key={k}
+            type="button"
+            onClick={() => setParams(k === 'emails' ? { tab: 'emails' } : {})}
+            className={`rounded-lg px-4 py-1.5 transition ${tab === k ? 'bg-white text-brand-700 shadow-sm dark:bg-slate-900 dark:text-brand-300' : 'text-slate-500 hover:text-slate-800 dark:hover:text-slate-200'}`}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
+
+      {tab === 'emails' ? (
+        <LoginEmailsList />
+      ) : (
+      <>
 
       <Card className="p-5 space-y-4">
         <form onSubmit={check} className="flex flex-col gap-2 sm:flex-row">
@@ -657,6 +682,8 @@ export const AdminStudentLogins: React.FC = () => {
             </button>
           </div>
         </Modal>
+      )}
+      </>
       )}
     </div>
   );
