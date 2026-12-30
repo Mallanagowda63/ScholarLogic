@@ -78,6 +78,8 @@ export const AdminStudents: React.FC = () => {
     status: params.get('status') || '',
     month: '',
     allocation: '',
+    // ?needs=batch: only from the class sheet, planned time over, no real batch seat
+    needs: params.get('needs') || '',
   }));
 
   const load = () => {
@@ -129,6 +131,7 @@ export const AdminStudents: React.FC = () => {
       if (f.status && !f.status.split(',').includes(s.trainingStatus)) return false;
       if (f.allocation && s.allocationStatus !== f.allocation) return false;
       if (f.month && !(s.joiningDate || '').startsWith(f.month)) return false;
+      if (f.needs === 'batch' && !s.currentSubject?.planOver) return false;
       return true;
     });
   }, [students, q, f]);
@@ -139,6 +142,7 @@ export const AdminStudents: React.FC = () => {
     students.forEach((s) => counts.set(s.course?.name || NONE, (counts.get(s.course?.name || NONE) || 0) + 1));
     return [...counts.entries()].sort(([a], [b]) => (a === NONE ? 1 : b === NONE ? -1 : a.localeCompare(b)));
   }, [students]);
+  const planOverCount = useMemo(() => students.filter((s) => s.currentSubject?.planOver).length, [students]);
   const subjectChips = useMemo(() => {
     const inCourse = students.filter((s) => !f.course || (f.course === NONE ? !s.course?.name : s.course?.name === f.course));
     const counts = new Map<string, number>();
@@ -213,7 +217,7 @@ export const AdminStudents: React.FC = () => {
           {select('allocation', 'Allocation', ALLOCATION_OPTIONS, (o) => o.replace(/_/g, ' '))}
         </div>
         {activeFilters > 0 && (
-          <button type="button" className="inline-flex items-center gap-1 text-xs font-semibold text-slate-500 hover:text-slate-800 dark:hover:text-slate-200" onClick={() => setF({ course: '', subject: '', batch: '', trainer: '', mode: '', status: '', month: '', allocation: '' })}>
+          <button type="button" className="inline-flex items-center gap-1 text-xs font-semibold text-slate-500 hover:text-slate-800 dark:hover:text-slate-200" onClick={() => setF({ course: '', subject: '', batch: '', trainer: '', mode: '', status: '', month: '', allocation: '', needs: '' })}>
             <X className="h-3.5 w-3.5" /> Clear {activeFilters} filter{activeFilters > 1 ? 's' : ''}
           </button>
         )}
@@ -240,6 +244,16 @@ export const AdminStudents: React.FC = () => {
                   {subject === NONE ? 'No subject yet' : subject} • {n}
                 </button>
               ))}
+              {planOverCount > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setF((x) => ({ ...x, needs: x.needs === 'batch' ? '' : 'batch' }))}
+                  className={`${chipCls(f.needs === 'batch')} ${f.needs === 'batch' ? '' : '!border-rose-200 !text-rose-700 dark:!text-rose-300'}`}
+                  title="Class sheet said attending, the planned days are over, and they are not in a real batch"
+                >
+                  ⚠ Needs a batch (class sheet, time over) • {planOverCount}
+                </button>
+              )}
             </div>
           )}
         </div>

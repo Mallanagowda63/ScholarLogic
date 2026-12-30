@@ -157,6 +157,8 @@ const summarizeStudent = (student: any, journey: ReturnType<typeof buildJourney>
         attendance: journey.current.attendance,
         expectedEndDate: journey.current.expectedEndDate,
         completingSoon: isCompletingSoon(journey.current),
+        // Only from the class sheet and its planned days are over: needs a real batch
+        planOver: !!journey.current.sheetNote?.planOver,
       }
     : null,
   needsReallocationSubject: journey.subjects.find((x) => ['MISSED', 'REALLOCATION_REQUIRED', 'ON_HOLD', 'DROPPED'].includes(x.status))?.name || null,

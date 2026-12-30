@@ -269,7 +269,8 @@ export function buildJourney(student: IStudent | any, ctx: JourneyContext) {
     const sheet = latest ? undefined : sheetBySubject.get(subjectId);
     const durationDays = courseEntry?.expectedDurationDays || subject?.expectedDurationDays || 30;
     // Attending by the class sheet (or marked by admin): it started on the date written in the sheet, else on the day it
-    // was recorded, and is counted as completed once the subject's planned days have passed
+    // was recorded. Once the subject's planned days have passed it is NOT counted as completed (since 2026-12-30):
+    // it stays "attending, planned time over" until the student is put in a real batch or marked completed
     let sheetStart: Date | null = null;
     let sheetEnd: Date | null = null;
     let doneByTime = false;
@@ -282,7 +283,7 @@ export function buildJourney(student: IStudent | any, ctx: JourneyContext) {
       }
     }
     const covered = new Set<string>();
-    if (subjectAllocations.some((a) => a.status === 'COMPLETED') || sheet?.status === 'COMPLETED' || doneByTime) {
+    if (subjectAllocations.some((a) => a.status === 'COMPLETED') || sheet?.status === 'COMPLETED') {
       (subject?.topics || []).forEach((t) => covered.add(String(t._id)));
     } else {
       subjectAllocations.forEach((a) => topicsCoveredInAllocation(a, ctx.updates).forEach((t) => covered.add(t)));
@@ -296,7 +297,7 @@ export function buildJourney(student: IStudent | any, ctx: JourneyContext) {
 
     let status: SubjectJourneyStatus;
     if (latest) status = journeyStatusFromAllocation(latest, latestBatch);
-    else if (sheet) status = doneByTime ? 'COMPLETED' : (sheet.status as SubjectJourneyStatus);
+    else if (sheet) status = sheet.status as SubjectJourneyStatus;
     else status = hasStartedAnything ? 'UPCOMING' : 'NOT_STARTED';
 
     const history = subjectAllocations
@@ -334,7 +335,8 @@ export function buildJourney(student: IStudent | any, ctx: JourneyContext) {
       expectedDurationDays: durationDays,
       status,
       // Where the status came from when there is no batch seat: the office class sheet, as written there
-      sheetNote: sheet ? { raw: sheet.raw, section: sheet.section || '', manual: sheet.source === 'admin', doneByTime, endedOn: doneByTime ? sheetEnd : null } : null,
+      // planOver: the planned days for this subject have passed but nobody has put them in a batch or marked it completed
+      sheetNote: sheet ? { raw: sheet.raw, section: sheet.section || '', manual: sheet.source === 'admin', planOver: doneByTime, plannedEnd: sheetEnd } : null,
       progress: { completed: completedCount, total: topics.length, percentage: topics.length ? Math.round((completedCount / topics.length) * 100) : 0 },
       topics,
       currentTopic,
