@@ -2,6 +2,7 @@ import React from 'react';
 import { Outlet } from 'react-router-dom';
 import { Navbar } from '../components/Navbar';
 import { AdminSidebar } from '../sidebars/AdminSidebar';
+import { HelperSearchBox } from '../components/HelperSearchBox';
 
 export const AdminLayout: React.FC = () => {
   return (
@@ -10,6 +11,7 @@ export const AdminLayout: React.FC = () => {
       <div className="flex-1 flex overflow-hidden">
         <AdminSidebar />
         <main className="flex-1 p-6 md:p-8 overflow-y-auto max-w-7xl mx-auto w-full">
+          <HelperSearchBox />
           <Outlet />
         </main>
       </div>
